@@ -504,13 +504,18 @@ UI_INJECT_TEMPLATE = r"""
   body.__show_page_breaks hr.page-break {
     display: none;
   }
+  body.__show_page_breaks main.document {
+    box-shadow: none;
+  }
   .__page_gap {
     position: relative;
-    height: 28px;
+    z-index: 2;
+    list-style: none !important;
+    height: 24px;
     background: #f3f4f6;
     border-top: 1px solid #d1d5db;
     border-bottom: 1px solid #d1d5db;
-    box-shadow: inset 0 6px 8px -6px rgba(0, 0, 0, 0.14), inset 0 -4px 6px -5px rgba(0, 0, 0, 0.08);
+    box-shadow: inset 0 6px 8px -6px rgba(0, 0, 0, 0.12);
     display: flex;
     align-items: center;
     justify-content: flex-end;
@@ -518,13 +523,16 @@ UI_INJECT_TEMPLATE = r"""
     pointer-events: none;
     user-select: none;
   }
+  .__page_gap::marker {
+    content: "";
+  }
   .__page_gap span {
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #6b7280;
+    color: #9ca3af;
   }
 
   /* Bottom-right selection & section word count HUD */
@@ -1244,31 +1252,79 @@ UI_INJECT_TEMPLATE = r"""
       return;
     }
 
+    const zoom = (currentZoom || 100) / 100;
     const mainStyle = getComputedStyle(docMainEl);
-    const padL = parseFloat(mainStyle.paddingLeft) || 0;
-    const padR = parseFloat(mainStyle.paddingRight) || 0;
-    const padTop = parseFloat(mainStyle.paddingTop) || 48;
-    const PAGE_CONTENT_H = 880; // ~9.2in printable US Letter content height at 96dpi
+    const bodyBg = getComputedStyle(document.body).backgroundColor || "#f3f4f6";
+    const sheetBorderColor = mainStyle.borderLeftColor || "#d1d5db";
+    const padTop = parseFloat(mainStyle.paddingTop) || 56;
+    const padBottom = parseFloat(mainStyle.paddingBottom) || 56;
+    const sheetWidth = docMainEl.offsetWidth || 820;
+    const sheetHeight = Math.round(sheetWidth * (11 / 8.5));
+    const PAGE_CONTENT_H = Math.max(720, sheetHeight - padTop - padBottom);
 
-    function makeGap(pageNum, extraTopSpace) {
-      const gap = document.createElement("div");
+    function rectOf(el) {
+      const r = el.getBoundingClientRect();
+      return { top: r.top / zoom, bottom: r.bottom / zoom };
+    }
+
+    function insertGapBefore(targetEl, pageNum, extraTopSpace) {
+      const parentEl = targetEl.parentNode;
+      const isList = parentEl && (parentEl.tagName === "UL" || parentEl.tagName === "OL");
+      const gap = document.createElement(isList ? "li" : "div");
       gap.className = "__page_gap";
-      gap.style.marginLeft = `-${padL + 1}px`;
-      gap.style.marginRight = `-${padR + 1}px`;
-      gap.style.marginTop = `${Math.max(28, extraTopSpace)}px`;
-      gap.style.marginBottom = `${Math.max(28, Math.round(padTop * 0.7))}px`;
+      gap.setAttribute("role", "presentation");
+
+      const mainRect = docMainEl.getBoundingClientRect();
+      const parentRect = parentEl.getBoundingClientRect();
+      const pStyle = getComputedStyle(parentEl);
+      const pPadL = parseFloat(pStyle.paddingLeft) || 0;
+      const pPadR = parseFloat(pStyle.paddingRight) || 0;
+      const pBorderL = parseFloat(pStyle.borderLeftWidth) || 0;
+      const pBorderR = parseFloat(pStyle.borderRightWidth) || 0;
+
+      const contentLeftOffset = (parentRect.left - mainRect.left) / zoom + pBorderL + pPadL;
+      const contentRightOffset = (mainRect.right - parentRect.right) / zoom + pBorderR + pPadR;
+
+      gap.style.marginLeft = `-${Math.ceil(contentLeftOffset) + 2}px`;
+      gap.style.marginRight = `-${Math.ceil(contentRightOffset) + 2}px`;
+      gap.style.marginTop = `${Math.max(padBottom, Math.round(extraTopSpace))}px`;
+      gap.style.marginBottom = `${Math.max(24, Math.round(padTop))}px`;
+      gap.style.background = bodyBg;
+      gap.style.borderTopColor = sheetBorderColor;
+      gap.style.borderBottomColor = sheetBorderColor;
       gap.innerHTML = `<span>Page ${pageNum}</span>`;
+      parentEl.insertBefore(gap, targetEl);
       return gap;
     }
 
-    // Collect leaf flow blocks in document order
+    function isKeepWithNext(el) {
+      if (/^H[1-6]$/.test(el.tagName)) return true;
+      const st = getComputedStyle(el);
+      return st.breakAfter === "avoid" || st.pageBreakAfter === "avoid";
+    }
+
+    // Collect breakable flow blocks in document order
     const blocks = [];
     function collectBlocks(container) {
       for (const ch of Array.from(container.children)) {
         if (ch.classList.contains("__section_wc_bracket") || ch.classList.contains("__section_wc_badge") || ch.classList.contains("__page_gap")) {
           continue;
         }
-        if (ch.tagName === "SECTION" || ch.classList.contains("cast-grid")) {
+        if (ch.matches("hr.page-break")) {
+          blocks.push(ch);
+          continue;
+        }
+        const st = getComputedStyle(ch);
+        if (st.display === "none") continue;
+        const keepTogether = st.breakInside === "avoid" || st.pageBreakInside === "avoid";
+        if (
+          !keepTogether &&
+          (ch.tagName === "SECTION" ||
+            ch.tagName === "ARTICLE" ||
+            ch.tagName === "UL" ||
+            ch.tagName === "OL" ||
+            ch.classList.contains("cast-grid"))
+        ) {
           collectBlocks(ch);
         } else {
           blocks.push(ch);
@@ -1278,24 +1334,51 @@ UI_INJECT_TEMPLATE = r"""
     collectBlocks(docMainEl);
 
     let pageNum = 1;
-    let pageUsed = 0;
+    let pageStartY = null;
+    let lastBottomY = null;
+    let pageBlocks = [];
 
     for (const blk of blocks) {
       if (blk.matches("hr.page-break")) {
-        pageNum += 1;
-        const fill = Math.min(240, Math.max(32, PAGE_CONTENT_H - pageUsed));
-        blk.parentNode.insertBefore(makeGap(pageNum, fill), blk);
-        pageUsed = 0;
+        if (pageBlocks.length > 0) {
+          const used = Math.max(0, lastBottomY - pageStartY);
+          const extraTop = Math.max(padBottom, PAGE_CONTENT_H - used + padBottom);
+          pageNum += 1;
+          insertGapBefore(blk, pageNum, extraTop);
+          pageStartY = null;
+          lastBottomY = null;
+          pageBlocks = [];
+        }
         continue;
       }
-      const st = getComputedStyle(blk);
-      const h = blk.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
-      if (pageUsed > 0 && pageUsed + h > PAGE_CONTENT_H) {
+
+      const r = rectOf(blk);
+      if (pageStartY === null) {
+        pageStartY = r.top;
+        lastBottomY = r.bottom;
+        pageBlocks = [blk];
+        continue;
+      }
+
+      const usedWithBlk = r.bottom - pageStartY;
+      if (usedWithBlk > PAGE_CONTENT_H) {
+        // Pull trailing headings / keep-with-next blocks onto the new page
+        const pulled = [];
+        while (pageBlocks.length > 1 && pulled.length < 3 && isKeepWithNext(pageBlocks[pageBlocks.length - 1])) {
+          pulled.unshift(pageBlocks.pop());
+        }
+        const breakTarget = pulled.length ? pulled[0] : blk;
+        const prevEndEl = pageBlocks[pageBlocks.length - 1];
+        const used = Math.max(0, rectOf(prevEndEl).bottom - pageStartY);
+        const extraTop = Math.max(padBottom, PAGE_CONTENT_H - used + padBottom);
         pageNum += 1;
-        blk.parentNode.insertBefore(makeGap(pageNum, 32), blk);
-        pageUsed = h;
+        insertGapBefore(breakTarget, pageNum, extraTop);
+        pageStartY = rectOf(breakTarget).top;
+        lastBottomY = rectOf(blk).bottom;
+        pageBlocks = [...pulled, blk];
       } else {
-        pageUsed += h;
+        lastBottomY = Math.max(lastBottomY, r.bottom);
+        pageBlocks.push(blk);
       }
     }
 
