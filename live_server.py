@@ -1823,7 +1823,20 @@ UI_INJECT_TEMPLATE = r"""
     setTimeout(() => target.classList.remove("__diff_focus"), 1600);
   }
 
-  if (params.has("rev") && diffHunks.length && diffNavEl) {
+  const JUMP_DIFF_KEY = "live_jump_to_diff";
+  const shouldJumpToDiff = sessionStorage.getItem(JUMP_DIFF_KEY) === "1" || (params.has("rev") && params.get("rev") !== "clean");
+  sessionStorage.removeItem(JUMP_DIFF_KEY);
+
+  document.querySelectorAll("#__history_sidebar a.hist-item").forEach((link) => {
+    link.addEventListener("click", () => {
+      if (!link.getAttribute("href").includes("rev=clean")) {
+        sessionStorage.setItem(JUMP_DIFF_KEY, "1");
+      }
+    });
+  });
+
+  const isDiffView = params.get("rev") !== "clean" && diffHunks.length > 0;
+  if (isDiffView && diffNavEl) {
     diffNavEl.classList.add("visible");
     diffNavLabelEl.textContent = `1 / ${diffHunks.length}`;
     diffPrevBtn.addEventListener("click", () => jumpToDiff(activeDiffIdx - 1, true));
@@ -1831,9 +1844,10 @@ UI_INJECT_TEMPLATE = r"""
   }
 
   const activeHistItem = document.querySelector("#__history_sidebar a.hist-item.active");
-  if (activeHistItem && params.has("rev") && diffHunks.length) {
+  if (activeHistItem && isDiffView) {
     activeHistItem.addEventListener("click", (e) => {
       e.preventDefault();
+      sessionStorage.removeItem(JUMP_DIFF_KEY);
       jumpToDiff(activeDiffIdx + 1, true);
     });
   }
@@ -1841,7 +1855,7 @@ UI_INJECT_TEMPLATE = r"""
   requestAnimationFrame(() => {
     if (restoredScrollY !== null) {
       window.scrollTo(0, restoredScrollY);
-    } else if (params.has("rev") && diffHunks.length) {
+    } else if (shouldJumpToDiff && diffHunks.length) {
       jumpToDiff(0, true);
     }
     requestAnimationFrame(() => document.body.classList.add("__ui_ready"));
