@@ -501,29 +501,30 @@ UI_INJECT_TEMPLATE = r"""
   main.document {
     position: relative;
   }
-  .__page_break_guide {
-    position: absolute;
-    left: 0;
-    right: 0;
-    border-top: 1.5px dashed rgba(100, 116, 139, 0.45);
-    pointer-events: none;
-    z-index: 6;
-    display: flex;
-    justify-content: flex-end;
+  body.__show_page_breaks hr.page-break {
+    display: none;
   }
-  .__page_break_guide span {
+  .__page_gap {
+    position: relative;
+    height: 28px;
     background: #f3f4f6;
-    color: #6b7280;
+    border-top: 1px solid #d1d5db;
+    border-bottom: 1px solid #d1d5db;
+    box-shadow: inset 0 6px 8px -6px rgba(0, 0, 0, 0.14), inset 0 -4px 6px -5px rgba(0, 0, 0, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 16px;
+    pointer-events: none;
+    user-select: none;
+  }
+  .__page_gap span {
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 10px;
     font-weight: 600;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
-    padding: 1px 7px;
-    border: 1px solid #d1d5db;
-    border-radius: 999px;
-    transform: translateY(-50%);
-    margin-right: 12px;
+    color: #6b7280;
   }
 
   /* Bottom-right selection & section word count HUD */
@@ -618,7 +619,7 @@ UI_INJECT_TEMPLATE = r"""
     #__zoom_controls,
     #__page_breaks_btn,
     #__wc_hud,
-    .__page_break_guide,
+    .__page_gap,
     .__section_wc_bracket,
     .__section_wc_badge {
       display: none !important;
@@ -1128,7 +1129,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function extractLiveText(el, excludeSelector) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll(".__page_break_guide, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    clone.querySelectorAll(".__page_gap, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     if (excludeSelector && excludeSelector.trim()) {
       clone.querySelectorAll(excludeSelector).forEach((node) => node.remove());
     }
@@ -1194,7 +1195,7 @@ UI_INJECT_TEMPLATE = r"""
     const frag = range.cloneContents();
     const wrap = document.createElement("div");
     wrap.appendChild(frag);
-    wrap.querySelectorAll(".__page_break_guide, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    wrap.querySelectorAll(".__page_gap, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     return countWords(wrap.innerText || wrap.textContent || "");
   }
 
@@ -1234,40 +1235,71 @@ UI_INJECT_TEMPLATE = r"""
   let showPageBreaks = sessionStorage.getItem(PAGE_BREAKS_KEY) === "on";
 
   function renderPageBreaks() {
-    docMainEl.querySelectorAll(":scope > .__page_break_guide").forEach((g) => g.remove());
+    docMainEl.querySelectorAll(".__page_gap").forEach((g) => g.remove());
+    document.body.classList.toggle("__show_page_breaks", showPageBreaks);
     pageBreaksBtn.classList.toggle("active", showPageBreaks);
     pageBreaksBtn.textContent = showPageBreaks ? "Pages: On" : "Pages: Off";
-    if (!showPageBreaks) return;
+    if (!showPageBreaks) {
+      renderSectionWordLimits();
+      return;
+    }
 
-    const PAGE_HEIGHT_PX = 940; // ~9.8in printable US Letter height at 96dpi
-    const totalH = docMainEl.scrollHeight;
-    const explicitYs = Array.from(docMainEl.querySelectorAll("hr.page-break"))
-      .map((hr) => hr.offsetTop + Math.round(hr.offsetHeight / 2))
-      .filter((y) => y > 40 && y < totalH - 40)
-      .sort((a, b) => a - b);
+    const mainStyle = getComputedStyle(docMainEl);
+    const padL = parseFloat(mainStyle.paddingLeft) || 0;
+    const padR = parseFloat(mainStyle.paddingRight) || 0;
+    const padTop = parseFloat(mainStyle.paddingTop) || 48;
+    const PAGE_CONTENT_H = 880; // ~9.2in printable US Letter content height at 96dpi
 
-    const boundaries = [];
-    let cursor = 0;
-    for (const ey of explicitYs) {
-      while (cursor + PAGE_HEIGHT_PX < ey - 80) {
-        cursor += PAGE_HEIGHT_PX;
-        boundaries.push(cursor);
+    function makeGap(pageNum, extraTopSpace) {
+      const gap = document.createElement("div");
+      gap.className = "__page_gap";
+      gap.style.marginLeft = `-${padL + 1}px`;
+      gap.style.marginRight = `-${padR + 1}px`;
+      gap.style.marginTop = `${Math.max(28, extraTopSpace)}px`;
+      gap.style.marginBottom = `${Math.max(28, Math.round(padTop * 0.7))}px`;
+      gap.innerHTML = `<span>Page ${pageNum}</span>`;
+      return gap;
+    }
+
+    // Collect leaf flow blocks in document order
+    const blocks = [];
+    function collectBlocks(container) {
+      for (const ch of Array.from(container.children)) {
+        if (ch.classList.contains("__section_wc_bracket") || ch.classList.contains("__section_wc_badge") || ch.classList.contains("__page_gap")) {
+          continue;
+        }
+        if (ch.tagName === "SECTION" || ch.classList.contains("cast-grid")) {
+          collectBlocks(ch);
+        } else {
+          blocks.push(ch);
+        }
       }
-      boundaries.push(ey);
-      cursor = ey;
     }
-    while (cursor + PAGE_HEIGHT_PX < totalH - 80) {
-      cursor += PAGE_HEIGHT_PX;
-      boundaries.push(cursor);
+    collectBlocks(docMainEl);
+
+    let pageNum = 1;
+    let pageUsed = 0;
+
+    for (const blk of blocks) {
+      if (blk.matches("hr.page-break")) {
+        pageNum += 1;
+        const fill = Math.min(240, Math.max(32, PAGE_CONTENT_H - pageUsed));
+        blk.parentNode.insertBefore(makeGap(pageNum, fill), blk);
+        pageUsed = 0;
+        continue;
+      }
+      const st = getComputedStyle(blk);
+      const h = blk.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
+      if (pageUsed > 0 && pageUsed + h > PAGE_CONTENT_H) {
+        pageNum += 1;
+        blk.parentNode.insertBefore(makeGap(pageNum, 32), blk);
+        pageUsed = h;
+      } else {
+        pageUsed += h;
+      }
     }
 
-    boundaries.forEach((y, idx) => {
-      const guide = document.createElement("div");
-      guide.className = "__page_break_guide";
-      guide.style.top = `${y}px`;
-      guide.innerHTML = `<span>Page ${idx + 2}</span>`;
-      docMainEl.appendChild(guide);
-    });
+    renderSectionWordLimits();
   }
 
   pageBreaksBtn.addEventListener("click", () => {
