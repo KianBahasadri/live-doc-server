@@ -8,6 +8,7 @@ Usage:
 
 import argparse
 import difflib
+import hashlib
 import html
 import http.server
 import json
@@ -30,6 +31,7 @@ BOOT_ID = uuid.uuid4().hex[:8]
 TARGET_DIR = BASE_DIR / "example"
 TARGET_FILE = TARGET_DIR / "index.html"
 COMMENTS_FILE = TARGET_DIR / "comments.json"
+HISTORY_FILE = None
 PORT = int(os.environ.get("PORT", "8765"))
 DEFAULT_AUTHOR = os.environ.get("LIVE_DOC_AUTHOR", "Author")
 
@@ -1934,6 +1936,66 @@ def make_version_locked():
     return f"{BOOT_ID}-{STATE['html_mtime']}-{STATE['comments_mtime']}-{STATE['materials_sig']}"
 
 
+def get_history_file(target_file: Path) -> Path:
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+    data_root = Path(xdg_data).expanduser() if xdg_data else (Path.home() / ".local" / "share")
+    resolved = str(target_file.resolve())
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", target_file.parent.name or "doc").strip("-") or "doc"
+    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+    return data_root / "live-doc-server" / "history" / f"{slug}-{digest}.json"
+
+
+def load_history_locked():
+    if HISTORY_FILE is None or not HISTORY_FILE.is_file():
+        return
+    try:
+        raw = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return
+        loaded = []
+        for idx, item in enumerate(raw):
+            if not isinstance(item, dict) or not isinstance(item.get("html"), str):
+                continue
+            doc_html = item["html"]
+            if idx == 0:
+                diff_html = doc_html
+                summary = item.get("summary") or "Initial snapshot"
+            else:
+                diff_html, computed_summary = build_diff_html(loaded[-1]["html"], doc_html)
+                summary = item.get("summary") or computed_summary
+            loaded.append({
+                "id": idx,
+                "time": str(item.get("time") or ""),
+                "html": doc_html,
+                "diff_html": diff_html,
+                "summary": summary,
+            })
+        STATE["history"] = loaded
+    except Exception:
+        pass
+
+
+def save_history_locked():
+    if HISTORY_FILE is None:
+        return
+    try:
+        HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload = [
+            {
+                "id": e["id"],
+                "time": e["time"],
+                "html": e["html"],
+                "summary": e["summary"],
+            }
+            for e in STATE["history"]
+        ]
+        tmp_path = HISTORY_FILE.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_path, HISTORY_FILE)
+    except Exception:
+        pass
+
+
 def save_comments_locked():
     COMMENTS_FILE.write_text(
         json.dumps(STATE["comments"], indent=2, ensure_ascii=False) + "\n",
@@ -1962,6 +2024,7 @@ def refresh_state():
                     "diff_html": new_html,
                     "summary": "Initial snapshot",
                 })
+                save_history_locked()
             elif new_html != hist[-1]["html"]:
                 diff_html, summary = build_diff_html(hist[-1]["html"], new_html)
                 hist.append({
@@ -1971,6 +2034,7 @@ def refresh_state():
                     "diff_html": diff_html,
                     "summary": summary,
                 })
+                save_history_locked()
                 changed = True
             STATE["html_mtime"] = html_mtime
 
@@ -2370,9 +2434,12 @@ if __name__ == "__main__":
 
     TARGET_DIR, TARGET_FILE = resolve_target(args.target)
     COMMENTS_FILE = TARGET_DIR / "comments.json"
+    HISTORY_FILE = get_history_file(TARGET_FILE)
     PORT = args.port
     DEFAULT_AUTHOR = args.author
 
+    with LOCK:
+        load_history_locked()
     refresh_state()
     threading.Thread(target=watcher, daemon=True).start()
     with ReusableTCPServer(("127.0.0.1", PORT), LiveHandler) as httpd:
