@@ -54,6 +54,12 @@ UI_INJECT_TEMPLATE = r"""
     padding-left: 245px !important;
     padding-right: 435px !important;
   }
+  body.__history_collapsed {
+    padding-left: 24px !important;
+  }
+  body.__comments_collapsed {
+    padding-right: 115px !important;
+  }
   #__top_tabs {
     position: fixed;
     top: 0;
@@ -107,12 +113,98 @@ UI_INJECT_TEMPLATE = r"""
   }
   body.__viewing_material #__history_sidebar,
   body.__viewing_material #__comments_sidebar,
+  body.__viewing_material #__reopen_history_btn,
+  body.__viewing_material #__reopen_comments_btn,
   body.__viewing_material main,
   body.__viewing_material #__selection_comment_btn,
   body.__viewing_material #__zoom_controls,
   body.__viewing_material #__page_breaks_btn,
   body.__viewing_material #__wc_hud {
     display: none !important;
+  }
+  body.__history_collapsed #__history_sidebar {
+    display: none;
+  }
+  body.__comments_collapsed #__comments_sidebar {
+    display: none;
+  }
+  .__pane_toggle_btn {
+    background: transparent;
+    color: #9ca3af;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .__pane_toggle_btn:hover {
+    background: #1f2937;
+    border-color: #374151;
+    color: #f3f4f6;
+  }
+  #__history_header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 10px;
+    padding: 0 2px 0 6px;
+  }
+  #__history_header h3 {
+    margin: 0;
+    padding: 0;
+  }
+  #__comments_header_left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #__reopen_history_btn,
+  #__reopen_comments_btn {
+    display: none;
+    position: fixed;
+    z-index: 10001;
+    background: #111827;
+    color: #9ca3af;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    user-select: none;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  #__reopen_history_btn:hover,
+  #__reopen_comments_btn:hover {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+  #__reopen_history_btn {
+    top: 52px;
+    left: 12px;
+  }
+  #__reopen_comments_btn {
+    top: 126px;
+    right: 14px;
+  }
+  body.__history_collapsed #__reopen_history_btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  body.__comments_collapsed #__reopen_comments_btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  body.__comments_collapsed #__zoom_controls,
+  body.__comments_collapsed #__page_breaks_btn,
+  body.__comments_collapsed #__wc_hud {
+    right: 14px;
   }
   #__history_sidebar {
     position: fixed;
@@ -623,6 +715,8 @@ UI_INJECT_TEMPLATE = r"""
     #__material_viewer,
     #__history_sidebar,
     #__comments_sidebar,
+    #__reopen_history_btn,
+    #__reopen_comments_btn,
     #__selection_comment_btn,
     #__zoom_controls,
     #__page_breaks_btn,
@@ -656,14 +750,22 @@ UI_INJECT_TEMPLATE = r"""
 </div>
 
 <aside id="__history_sidebar">
-  <h3>Edit History</h3>
+  <div id="__history_header">
+    <h3>Edit History</h3>
+    <button type="button" id="__toggle_history_btn" class="__pane_toggle_btn" title="Hide Edit History" aria-label="Hide Edit History">&laquo;</button>
+  </div>
   __SIDEBAR_ITEMS__
 </aside>
+
+<button type="button" id="__reopen_history_btn" title="Show Edit History">&raquo; History</button>
 
 <aside id="__comments_sidebar">
   <div id="__comments_header">
     <div id="__comments_header_top">
-      <h3>Comments</h3>
+      <div id="__comments_header_left">
+        <button type="button" id="__toggle_comments_btn" class="__pane_toggle_btn" title="Hide Comments" aria-label="Hide Comments">&raquo;</button>
+        <h3>Comments</h3>
+      </div>
       <span id="__comments_count">0</span>
     </div>
     <div id="__comments_filters">
@@ -693,6 +795,7 @@ UI_INJECT_TEMPLATE = r"""
 </div>
 
 <button type="button" id="__page_breaks_btn" title="Toggle visual page-break guides">Pages: Off</button>
+<button type="button" id="__reopen_comments_btn" title="Show Comments">&laquo; Comments</button>
 
 <div id="__wc_hud"></div>
 
@@ -1053,7 +1156,9 @@ UI_INJECT_TEMPLATE = r"""
     const main = document.querySelector("main") || document.body;
     if (text.length >= 2 && sel.rangeCount > 0 && main.contains(sel.getRangeAt(0).commonAncestorContainer)) {
       const rect = sel.getRangeAt(0).getBoundingClientRect();
-      selBtn.style.left = Math.min(window.innerWidth - 460, Math.max(250, rect.right - 20)) + "px";
+      const minLeft = document.body.classList.contains("__history_collapsed") ? 20 : 250;
+      const maxRight = document.body.classList.contains("__comments_collapsed") ? window.innerWidth - 130 : window.innerWidth - 460;
+      selBtn.style.left = Math.min(maxRight, Math.max(minLeft, rect.right - 20)) + "px";
       selBtn.style.top = Math.max(10, rect.top - 36) + "px";
       selBtn.style.display = "block";
       selBtn.dataset.quote = text;
@@ -1064,6 +1169,9 @@ UI_INJECT_TEMPLATE = r"""
 
   selBtn.addEventListener("mousedown", (e) => e.preventDefault());
   selBtn.addEventListener("click", () => {
+    if (document.body.classList.contains("__comments_collapsed")) {
+      setCommentsCollapsed(false);
+    }
     openNewComment(selBtn.dataset.quote || "");
   });
 
@@ -1390,6 +1498,39 @@ UI_INJECT_TEMPLATE = r"""
     sessionStorage.setItem(PAGE_BREAKS_KEY, showPageBreaks ? "on" : "off");
     renderPageBreaks();
   });
+
+  const HIST_COLLAPSED_KEY = "live_history_collapsed";
+  const COMM_COLLAPSED_KEY = "live_comments_collapsed";
+  const toggleHistBtn = document.getElementById("__toggle_history_btn");
+  const reopenHistBtn = document.getElementById("__reopen_history_btn");
+  const toggleCommBtn = document.getElementById("__toggle_comments_btn");
+  const reopenCommBtn = document.getElementById("__reopen_comments_btn");
+
+  function setHistoryCollapsed(collapsed, skipRender) {
+    document.body.classList.toggle("__history_collapsed", !!collapsed);
+    sessionStorage.setItem(HIST_COLLAPSED_KEY, collapsed ? "1" : "0");
+    if (!skipRender) {
+      renderSectionWordLimits();
+      renderPageBreaks();
+    }
+  }
+
+  function setCommentsCollapsed(collapsed, skipRender) {
+    document.body.classList.toggle("__comments_collapsed", !!collapsed);
+    sessionStorage.setItem(COMM_COLLAPSED_KEY, collapsed ? "1" : "0");
+    if (!skipRender) {
+      renderSectionWordLimits();
+      renderPageBreaks();
+    }
+  }
+
+  toggleHistBtn.addEventListener("click", () => setHistoryCollapsed(true));
+  reopenHistBtn.addEventListener("click", () => setHistoryCollapsed(false));
+  toggleCommBtn.addEventListener("click", () => setCommentsCollapsed(true));
+  reopenCommBtn.addEventListener("click", () => setCommentsCollapsed(false));
+
+  setHistoryCollapsed(sessionStorage.getItem(HIST_COLLAPSED_KEY) === "1", true);
+  setCommentsCollapsed(sessionStorage.getItem(COMM_COLLAPSED_KEY) === "1", true);
 
   document.addEventListener("selectionchange", updateSelectionWordCount);
   document.addEventListener("mouseup", updateSelectionWordCount);
