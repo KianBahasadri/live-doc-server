@@ -55,30 +55,30 @@ UI_INJECT_TEMPLATE = r"""
     --__spring_soft: cubic-bezier(0.28, 1.32, 0.52, 1);
   }
   @keyframes __pop_in {
-    0% { opacity: 0; transform: scale(0.82) translateY(6px); }
+    0% { opacity: 0; transform: scale(0.84) translateY(5px); }
     100% { opacity: 1; transform: scale(1) translateY(0); }
   }
-  @keyframes __tab_enter {
-    0% { opacity: 0; transform: translateY(10px) scale(0.985); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
+  @keyframes __slide_from_right {
+    0% { opacity: 0; transform: translateX(44px); }
+    100% { opacity: 1; transform: translateX(0); }
   }
-  @keyframes __work_enter {
-    0% { opacity: 0.72; transform: translateY(8px) scale(0.988); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
+  @keyframes __slide_from_left {
+    0% { opacity: 0; transform: translateX(-44px); }
+    100% { opacity: 1; transform: translateX(0); }
   }
   @keyframes __zoom_in_bounce {
-    0% { transform: scale(0.965); }
-    62% { transform: scale(1.016); }
+    0% { transform: scale(0.96); }
+    62% { transform: scale(1.018); }
     100% { transform: scale(1); }
   }
   @keyframes __zoom_out_bounce {
-    0% { transform: scale(1.035); }
-    62% { transform: scale(0.986); }
+    0% { transform: scale(1.04); }
+    62% { transform: scale(0.984); }
     100% { transform: scale(1); }
   }
   @keyframes __label_pop {
-    0% { transform: scale(0.82); }
-    60% { transform: scale(1.16); }
+    0% { transform: scale(0.8); }
+    60% { transform: scale(1.18); }
     100% { transform: scale(1); }
   }
   @keyframes __gap_spring {
@@ -91,7 +91,7 @@ UI_INJECT_TEMPLATE = r"""
     padding-right: 435px !important;
   }
   body.__ui_ready {
-    transition: padding-left 0.38s var(--__spring_soft), padding-right 0.38s var(--__spring_soft);
+    transition: padding-left 0.42s var(--__spring_soft), padding-right 0.42s var(--__spring_soft);
   }
   body.__history_collapsed {
     padding-left: 24px !important;
@@ -116,7 +116,25 @@ UI_INJECT_TEMPLATE = r"""
     overflow-x: auto;
     user-select: none;
   }
+  #__tab_indicator {
+    position: absolute;
+    top: 7px;
+    height: 28px;
+    left: 0;
+    width: 0;
+    background: #2563eb;
+    border: 1px solid #3b82f6;
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    pointer-events: none;
+    z-index: 0;
+  }
+  body.__ui_ready #__tab_indicator {
+    transition: left 0.38s var(--__spring), width 0.38s var(--__spring);
+  }
   #__top_tabs button.top-tab {
+    position: relative;
+    z-index: 1;
     background: transparent;
     color: #9ca3af;
     border: 1px solid transparent;
@@ -126,22 +144,17 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.24s var(--__spring_snappy);
+    transition: color 0.16s ease, background 0.16s ease, transform 0.2s var(--__spring_snappy);
   }
   #__top_tabs button.top-tab:hover {
-    background: #1e293b;
     color: #f3f4f6;
-    transform: translateY(-1px) scale(1.03);
   }
   #__top_tabs button.top-tab:active {
-    transform: scale(0.93);
+    transform: scale(0.94);
   }
   #__top_tabs button.top-tab.active {
-    background: #2563eb;
-    border-color: #3b82f6;
     color: #ffffff;
     font-weight: 600;
-    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
   }
   #__material_viewer {
     position: fixed;
@@ -150,37 +163,57 @@ UI_INJECT_TEMPLATE = r"""
     right: 0;
     bottom: 0;
     background: #1e293b;
-    z-index: 10000;
+    z-index: 10001;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(36px);
+    will-change: transform, opacity;
   }
-  #__material_viewer.__anim_enter {
-    animation: __tab_enter 0.34s var(--__spring) both;
+  body.__ui_ready #__material_viewer {
+    transition: transform 0.38s var(--__spring), opacity 0.24s ease, visibility 0s linear 0.38s;
+  }
+  body.__viewing_material #__material_viewer {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+    transition: transform 0.38s var(--__spring), opacity 0.24s ease, visibility 0s linear 0s;
+  }
+  #__material_viewer iframe.__mat_frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #fff;
+    display: none;
+  }
+  #__material_viewer iframe.__mat_frame.active {
+    display: block;
+  }
+  #__material_viewer iframe.__mat_frame.__slide_right {
+    animation: __slide_from_right 0.36s var(--__spring) both;
+  }
+  #__material_viewer iframe.__mat_frame.__slide_left {
+    animation: __slide_from_left 0.36s var(--__spring) both;
   }
   body.__viewing_material {
     overflow: hidden;
   }
-  body.__viewing_material #__history_sidebar,
-  body.__viewing_material #__comments_sidebar,
-  body.__viewing_material #__reopen_history_btn,
-  body.__viewing_material #__reopen_comments_btn,
-  body.__viewing_material main,
-  body.__viewing_material #__selection_comment_btn,
-  body.__viewing_material #__zoom_controls,
-  body.__viewing_material #__page_breaks_btn,
-  body.__viewing_material #__wc_hud {
+  body.__viewing_material #__selection_comment_btn {
     display: none !important;
   }
   body.__ui_ready #__history_sidebar,
   body.__ui_ready #__comments_sidebar {
-    transition: transform 0.38s var(--__spring), opacity 0.24s ease;
+    transition: transform 0.42s var(--__spring);
   }
   body.__history_collapsed #__history_sidebar {
-    transform: translateX(-106%);
-    opacity: 0;
+    transform: translateX(-102%);
     pointer-events: none;
   }
   body.__comments_collapsed #__comments_sidebar {
-    transform: translateX(106%);
-    opacity: 0;
+    transform: translateX(102%);
     pointer-events: none;
   }
   .__pane_toggle_btn {
@@ -192,16 +225,15 @@ UI_INJECT_TEMPLATE = r"""
     font-size: 13px;
     line-height: 1;
     cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.2s var(--__spring_snappy);
   }
   .__pane_toggle_btn:hover {
     background: #1f2937;
     border-color: #374151;
     color: #f3f4f6;
-    transform: scale(1.14);
   }
   .__pane_toggle_btn:active {
-    transform: scale(0.86);
+    transform: scale(0.88);
   }
   #__history_header {
     display: flex;
@@ -268,11 +300,10 @@ UI_INJECT_TEMPLATE = r"""
   body.__comments_collapsed #__reopen_comments_btn:hover {
     background: #1f2937;
     color: #f3f4f6;
-    transform: translateY(-1px) scale(1.06);
   }
   body.__history_collapsed #__reopen_history_btn:active,
   body.__comments_collapsed #__reopen_comments_btn:active {
-    transform: scale(0.92);
+    transform: scale(0.93);
   }
   body.__comments_collapsed #__zoom_controls,
   body.__comments_collapsed #__page_breaks_btn,
@@ -294,6 +325,8 @@ UI_INJECT_TEMPLATE = r"""
     z-index: 9999;
     border-right: 1px solid #374151;
     user-select: none;
+    transform: translateX(0);
+    will-change: transform;
   }
   #__history_sidebar h3 {
     margin: 0 0 10px;
@@ -311,14 +344,10 @@ UI_INJECT_TEMPLATE = r"""
     color: #e5e7eb;
     text-decoration: none;
     line-height: 1.35;
-    transition: background 0.16s ease, transform 0.24s var(--__spring_snappy);
+    transition: background 0.15s ease;
   }
   #__history_sidebar a.hist-item:hover {
     background: #1f2937;
-    transform: translateX(3px);
-  }
-  #__history_sidebar a.hist-item:active {
-    transform: scale(0.97);
   }
   #__history_sidebar a.hist-item.active {
     background: #2563eb;
@@ -392,6 +421,8 @@ UI_INJECT_TEMPLATE = r"""
     z-index: 9999;
     display: flex;
     flex-direction: column;
+    transform: translateX(0);
+    will-change: transform;
   }
   #__comments_header {
     padding: 14px 14px 10px;
@@ -433,13 +464,10 @@ UI_INJECT_TEMPLATE = r"""
     padding: 4px 6px;
     font-size: 11px;
     cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
-  }
-  #__comments_filters button:hover {
-    transform: translateY(-1px) scale(1.03);
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.2s var(--__spring_snappy);
   }
   #__comments_filters button:active {
-    transform: scale(0.93);
+    transform: scale(0.94);
   }
   #__comments_filters button.active {
     background: #2563eb;
@@ -461,21 +489,15 @@ UI_INJECT_TEMPLATE = r"""
     margin-bottom: 10px;
     cursor: pointer;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
-    transition: border-color 0.16s ease, background 0.16s ease, transform 0.28s var(--__spring_snappy), box-shadow 0.2s ease;
+    transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
   }
   .c-card:hover {
     background: #263143;
-    transform: translateY(-2px) scale(1.015);
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-  }
-  .c-card:active {
-    transform: scale(0.985);
   }
   .c-card.active {
     border-color: #fbbf24;
     background: #293548;
-    box-shadow: 0 0 0 1px #fbbf24, 0 6px 16px rgba(251, 191, 36, 0.16);
-    transform: translateX(-3px);
+    box-shadow: 0 0 0 1px #fbbf24;
   }
   .c-card.resolved {
     opacity: 0.6;
@@ -612,10 +634,9 @@ UI_INJECT_TEMPLATE = r"""
   }
   #__selection_comment_btn:hover {
     background: #1f2937;
-    transform: translateY(-2px) scale(1.07);
   }
   #__selection_comment_btn:active {
-    transform: scale(0.92);
+    transform: scale(0.93);
   }
 
   /* Zoom controls on the left edge of Comments sidebar */
@@ -636,7 +657,7 @@ UI_INJECT_TEMPLATE = r"""
     user-select: none;
   }
   body.__ui_ready #__zoom_controls {
-    transition: right 0.38s var(--__spring), transform 0.24s var(--__spring_snappy);
+    transition: right 0.42s var(--__spring);
   }
   #__zoom_controls button {
     background: transparent;
@@ -648,15 +669,14 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 600;
     cursor: pointer;
     line-height: 1;
-    transition: background 0.15s ease, color 0.15s ease, transform 0.22s var(--__spring_snappy);
+    transition: background 0.15s ease, color 0.15s ease, transform 0.2s var(--__spring_snappy);
   }
   #__zoom_controls button:hover {
     background: #1f2937;
     color: #ffffff;
-    transform: scale(1.12);
   }
   #__zoom_controls button:active {
-    transform: scale(0.84);
+    transform: scale(0.86);
   }
   #__zoom_controls #__zoom_label {
     min-width: 44px;
@@ -686,18 +706,17 @@ UI_INJECT_TEMPLATE = r"""
     cursor: pointer;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     user-select: none;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
   }
   body.__ui_ready #__page_breaks_btn {
-    transition: right 0.38s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
+    transition: right 0.42s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
   }
   #__page_breaks_btn:hover {
     background: #1f2937;
     color: #f3f4f6;
-    transform: translateY(-1px) scale(1.06);
   }
   #__page_breaks_btn:active {
-    transform: scale(0.91);
+    transform: scale(0.92);
   }
   #__page_breaks_btn.active {
     background: #2563eb;
@@ -709,8 +728,8 @@ UI_INJECT_TEMPLATE = r"""
     position: relative;
     transform-origin: top center;
   }
-  main.document.__anim_work_enter {
-    animation: __work_enter 0.34s var(--__spring) both;
+  main.document.__anim_work_left {
+    animation: __slide_from_left 0.36s var(--__spring) both;
   }
   main.document.__anim_zoom_in {
     animation: __zoom_in_bounce 0.32s var(--__spring) both;
@@ -772,12 +791,11 @@ UI_INJECT_TEMPLATE = r"""
     transition: border-color 0.15s ease, color 0.15s ease;
   }
   body.__ui_ready #__wc_hud {
-    transition: right 0.38s var(--__spring), border-color 0.18s ease, color 0.18s ease, transform 0.24s var(--__spring_snappy);
+    transition: right 0.42s var(--__spring), border-color 0.18s ease, color 0.18s ease;
   }
   #__wc_hud.has-selection {
     border-color: #3b82f6;
     color: #f9fafb;
-    transform: translateY(-2px) scale(1.03);
   }
   #__wc_hud .wc-over {
     color: #fca5a5;
@@ -877,13 +895,12 @@ UI_INJECT_TEMPLATE = r"""
 </style>
 
 <nav id="__top_tabs">
+  <div id="__tab_indicator"></div>
   <button type="button" class="top-tab active" data-tab="work">My Work</button>
   __TOP_TAB_BUTTONS__
 </nav>
 
-<div id="__material_viewer" style="display:none;">
-  <iframe id="__material_frame" style="width:100%;height:100%;border:0;background:#fff;"></iframe>
-</div>
+<div id="__material_viewer"></div>
 
 <aside id="__history_sidebar">
   <div id="__history_header">
@@ -1314,8 +1331,17 @@ UI_INJECT_TEMPLATE = r"""
   const MATERIALS = __MATERIALS_JSON__;
   const TAB_KEY = "live_active_tab";
   const topTabsEl = document.getElementById("__top_tabs");
+  const tabIndicatorEl = document.getElementById("__tab_indicator");
   const materialViewerEl = document.getElementById("__material_viewer");
-  const materialFrameEl = document.getElementById("__material_frame");
+  const materialFrames = {};
+  let currentTabIdx = 0;
+
+  function updateTabIndicator() {
+    const activeBtn = topTabsEl.querySelector("button.top-tab.active");
+    if (!activeBtn || !tabIndicatorEl) return;
+    tabIndicatorEl.style.left = activeBtn.offsetLeft + "px";
+    tabIndicatorEl.style.width = activeBtn.offsetWidth + "px";
+  }
 
   function triggerAnim(el, cls) {
     if (!el) return;
@@ -1326,23 +1352,42 @@ UI_INJECT_TEMPLATE = r"""
   }
 
   function switchTab(tabId, animate) {
+    const tabButtons = Array.from(topTabsEl.querySelectorAll("button.top-tab"));
     const mat = MATERIALS.find((m) => m.id === tabId);
     const activeId = mat ? mat.id : "work";
+    const nextIdx = Math.max(0, tabButtons.findIndex((b) => b.dataset.tab === activeId));
+    const dir = nextIdx >= currentTabIdx ? 1 : -1;
+    const wasMaterial = document.body.classList.contains("__viewing_material");
+    currentTabIdx = nextIdx;
+
     sessionStorage.setItem(TAB_KEY, activeId);
-    document.querySelectorAll("#__top_tabs button.top-tab").forEach((btn) => {
+    tabButtons.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === activeId);
     });
+    updateTabIndicator();
+
     if (mat) {
-      document.body.classList.add("__viewing_material");
-      materialViewerEl.style.display = "block";
-      if (materialFrameEl.getAttribute("src") !== mat.url) {
-        materialFrameEl.setAttribute("src", mat.url);
+      let frame = materialFrames[mat.id];
+      if (!frame) {
+        frame = document.createElement("iframe");
+        frame.className = "__mat_frame";
+        frame.src = mat.url;
+        materialViewerEl.appendChild(frame);
+        materialFrames[mat.id] = frame;
       }
-      if (animate) triggerAnim(materialViewerEl, "__anim_enter");
+      Object.values(materialFrames).forEach((f) => {
+        f.classList.remove("active", "__slide_right", "__slide_left");
+      });
+      frame.classList.add("active");
+      document.body.classList.add("__viewing_material");
+      if (animate && wasMaterial) {
+        triggerAnim(frame, dir > 0 ? "__slide_right" : "__slide_left");
+      }
     } else {
       document.body.classList.remove("__viewing_material");
-      materialViewerEl.style.display = "none";
-      if (animate) triggerAnim(docMainEl, "__anim_work_enter");
+      if (animate && wasMaterial) {
+        triggerAnim(docMainEl, "__anim_work_left");
+      }
     }
   }
 
@@ -1664,13 +1709,11 @@ UI_INJECT_TEMPLATE = r"""
 
   let paneRelayoutTimer = null;
   function schedulePaneRelayout() {
-    renderSectionWordLimits();
-    renderPageBreaks();
     if (paneRelayoutTimer) clearTimeout(paneRelayoutTimer);
     paneRelayoutTimer = setTimeout(() => {
       renderSectionWordLimits();
       renderPageBreaks();
-    }, 400);
+    }, 440);
   }
 
   function setHistoryCollapsed(collapsed, skipRender) {
@@ -1696,10 +1739,12 @@ UI_INJECT_TEMPLATE = r"""
   document.addEventListener("selectionchange", updateSelectionWordCount);
   document.addEventListener("mouseup", updateSelectionWordCount);
   window.addEventListener("resize", () => {
+    updateTabIndicator();
     renderSectionWordLimits();
     renderPageBreaks();
   });
 
+  updateTabIndicator();
   renderSectionWordLimits();
   renderPageBreaks();
   updateSelectionWordCount();
