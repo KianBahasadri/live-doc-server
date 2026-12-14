@@ -15,8 +15,11 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import socketserver
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -284,7 +287,7 @@ UI_INJECT_TEMPLATE = r"""
     transform: translateX(-22px) scale(0.82);
   }
   #__reopen_comments_btn {
-    top: 126px;
+    top: 162px;
     right: 14px;
     transform: translateX(22px) scale(0.82);
   }
@@ -309,6 +312,7 @@ UI_INJECT_TEMPLATE = r"""
   }
   body.__comments_collapsed #__zoom_controls,
   body.__comments_collapsed #__page_breaks_btn,
+  body.__comments_collapsed #__export_pdf_btn,
   body.__comments_collapsed #__wc_hud {
     right: 14px;
   }
@@ -768,6 +772,38 @@ UI_INJECT_TEMPLATE = r"""
     color: #ffffff;
     font-weight: 600;
   }
+  #__export_pdf_btn {
+    position: fixed;
+    top: 126px;
+    right: 350px;
+    z-index: 10001;
+    background: #111827;
+    color: #9ca3af;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    user-select: none;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
+  }
+  body.__ui_ready #__export_pdf_btn {
+    transition: right 0.42s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
+  }
+  #__export_pdf_btn:hover {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+  #__export_pdf_btn:active {
+    transform: scale(0.92);
+  }
+  #__export_pdf_btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+  }
   main.document {
     position: relative;
     transform-origin: top center;
@@ -918,6 +954,7 @@ UI_INJECT_TEMPLATE = r"""
     #__selection_comment_btn,
     #__zoom_controls,
     #__page_breaks_btn,
+    #__export_pdf_btn,
     #__wc_hud,
     .__page_gap,
     .__section_wc_bracket,
@@ -997,6 +1034,7 @@ UI_INJECT_TEMPLATE = r"""
 </div>
 
 <button type="button" id="__page_breaks_btn" title="Toggle visual page-break guides">Pages: Off</button>
+<button type="button" id="__export_pdf_btn" title="Export clean PDF">Export PDF</button>
 <button type="button" id="__reopen_comments_btn" title="Show Comments">&laquo; Comments</button>
 
 <div id="__wc_hud"></div>
@@ -1746,6 +1784,43 @@ UI_INJECT_TEMPLATE = r"""
     renderPageBreaks();
   });
 
+  const exportPdfBtn = document.getElementById("__export_pdf_btn");
+  if (exportPdfBtn) {
+    exportPdfBtn.addEventListener("click", async () => {
+      const origText = exportPdfBtn.textContent;
+      exportPdfBtn.disabled = true;
+      exportPdfBtn.textContent = "Exporting…";
+      try {
+        const res = await fetch("/__export.pdf", { cache: "no-store" });
+        if (!res.ok) {
+          window.print();
+          return;
+        }
+        const blob = await res.blob();
+        const cd = res.headers.get("Content-Disposition") || "";
+        const m = cd.match(/filename="([^"]+)"/);
+        const fname = m ? m[1] : "document.pdf";
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        exportPdfBtn.textContent = "Exported!";
+        setTimeout(() => { exportPdfBtn.textContent = origText; }, 1200);
+      } catch {
+        window.print();
+      } finally {
+        exportPdfBtn.disabled = false;
+        if (exportPdfBtn.textContent === "Exporting…") {
+          exportPdfBtn.textContent = origText;
+        }
+      }
+    });
+  }
+
   const HIST_COLLAPSED_KEY = "live_history_collapsed";
   const COMM_COLLAPSED_KEY = "live_comments_collapsed";
   const toggleHistBtn = document.getElementById("__toggle_history_btn");
@@ -2260,6 +2335,54 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
         if path == "/__comments":
             with LOCK:
                 self.send_json(STATE["comments"])
+            return
+
+        if path == "/__export.pdf":
+            chrome_bin = (
+                shutil.which("google-chrome")
+                or shutil.which("chromium")
+                or shutil.which("chromium-browser")
+            )
+            if not chrome_bin or not TARGET_FILE.is_file():
+                self.send_json({"error": "Headless Chromium not found"}, status=501)
+                return
+            slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", TARGET_DIR.name or "document").strip("-") or "document"
+            tmp_pdf = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+                    tmp_pdf = Path(tf.name)
+                proc = subprocess.run(
+                    [
+                        chrome_bin,
+                        "--headless=new",
+                        "--disable-gpu",
+                        "--no-pdf-header-footer",
+                        f"--print-to-pdf={tmp_pdf}",
+                        TARGET_FILE.resolve().as_uri(),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=30,
+                )
+                if proc.returncode != 0 or not tmp_pdf.exists() or tmp_pdf.stat().st_size == 0:
+                    self.send_json({"error": "PDF export failed"}, status=500)
+                    return
+                pdf_bytes = tmp_pdf.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", f'attachment; filename="{slug}.pdf"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(pdf_bytes)))
+                self.end_headers()
+                self.wfile.write(pdf_bytes)
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, status=500)
+            finally:
+                if tmp_pdf is not None:
+                    try:
+                        tmp_pdf.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             return
 
         if path in ("/", "/index.html", f"/{TARGET_FILE.name}"):
