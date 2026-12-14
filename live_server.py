@@ -110,6 +110,7 @@ UI_INJECT_TEMPLATE = r"""
   body.__viewing_material main,
   body.__viewing_material #__selection_comment_btn,
   body.__viewing_material #__zoom_controls,
+  body.__viewing_material #__page_breaks_btn,
   body.__viewing_material #__wc_hud {
     display: none !important;
   }
@@ -468,6 +469,63 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 500;
   }
 
+  /* Page breaks toggle directly below zoom controls */
+  #__page_breaks_btn {
+    position: fixed;
+    top: 90px;
+    right: 350px;
+    z-index: 10001;
+    background: #111827;
+    color: #9ca3af;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    user-select: none;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  #__page_breaks_btn:hover {
+    background: #1f2937;
+    color: #f3f4f6;
+  }
+  #__page_breaks_btn.active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  main.document {
+    position: relative;
+  }
+  .__page_break_guide {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1.5px dashed rgba(100, 116, 139, 0.45);
+    pointer-events: none;
+    z-index: 6;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .__page_break_guide span {
+    background: #f3f4f6;
+    color: #6b7280;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 1px 7px;
+    border: 1px solid #d1d5db;
+    border-radius: 999px;
+    transform: translateY(-50%);
+    margin-right: 12px;
+  }
+
   /* Bottom-right selection & section word count HUD */
   #__wc_hud {
     position: fixed;
@@ -558,7 +616,9 @@ UI_INJECT_TEMPLATE = r"""
     #__comments_sidebar,
     #__selection_comment_btn,
     #__zoom_controls,
+    #__page_breaks_btn,
     #__wc_hud,
+    .__page_break_guide,
     .__section_wc_bracket,
     .__section_wc_badge {
       display: none !important;
@@ -622,6 +682,8 @@ UI_INJECT_TEMPLATE = r"""
   <button type="button" data-zoom="reset" id="__zoom_label" title="Reset zoom">100%</button>
   <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
 </div>
+
+<button type="button" id="__page_breaks_btn" title="Toggle visual page-break guides">Pages: Off</button>
 
 <div id="__wc_hud"></div>
 
@@ -1066,7 +1128,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function extractLiveText(el, excludeSelector) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    clone.querySelectorAll(".__page_break_guide, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     if (excludeSelector && excludeSelector.trim()) {
       clone.querySelectorAll(excludeSelector).forEach((node) => node.remove());
     }
@@ -1132,7 +1194,7 @@ UI_INJECT_TEMPLATE = r"""
     const frag = range.cloneContents();
     const wrap = document.createElement("div");
     wrap.appendChild(frag);
-    wrap.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    wrap.querySelectorAll(".__page_break_guide, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     return countWords(wrap.innerText || wrap.textContent || "");
   }
 
@@ -1167,11 +1229,62 @@ UI_INJECT_TEMPLATE = r"""
     wcHudEl.innerHTML = `Document: <strong>${totalWords}</strong> words`;
   }
 
+  const PAGE_BREAKS_KEY = "live_page_breaks";
+  const pageBreaksBtn = document.getElementById("__page_breaks_btn");
+  let showPageBreaks = sessionStorage.getItem(PAGE_BREAKS_KEY) === "on";
+
+  function renderPageBreaks() {
+    docMainEl.querySelectorAll(":scope > .__page_break_guide").forEach((g) => g.remove());
+    pageBreaksBtn.classList.toggle("active", showPageBreaks);
+    pageBreaksBtn.textContent = showPageBreaks ? "Pages: On" : "Pages: Off";
+    if (!showPageBreaks) return;
+
+    const PAGE_HEIGHT_PX = 940; // ~9.8in printable US Letter height at 96dpi
+    const totalH = docMainEl.scrollHeight;
+    const explicitYs = Array.from(docMainEl.querySelectorAll("hr.page-break"))
+      .map((hr) => hr.offsetTop + Math.round(hr.offsetHeight / 2))
+      .filter((y) => y > 40 && y < totalH - 40)
+      .sort((a, b) => a - b);
+
+    const boundaries = [];
+    let cursor = 0;
+    for (const ey of explicitYs) {
+      while (cursor + PAGE_HEIGHT_PX < ey - 80) {
+        cursor += PAGE_HEIGHT_PX;
+        boundaries.push(cursor);
+      }
+      boundaries.push(ey);
+      cursor = ey;
+    }
+    while (cursor + PAGE_HEIGHT_PX < totalH - 80) {
+      cursor += PAGE_HEIGHT_PX;
+      boundaries.push(cursor);
+    }
+
+    boundaries.forEach((y, idx) => {
+      const guide = document.createElement("div");
+      guide.className = "__page_break_guide";
+      guide.style.top = `${y}px`;
+      guide.innerHTML = `<span>Page ${idx + 2}</span>`;
+      docMainEl.appendChild(guide);
+    });
+  }
+
+  pageBreaksBtn.addEventListener("click", () => {
+    showPageBreaks = !showPageBreaks;
+    sessionStorage.setItem(PAGE_BREAKS_KEY, showPageBreaks ? "on" : "off");
+    renderPageBreaks();
+  });
+
   document.addEventListener("selectionchange", updateSelectionWordCount);
   document.addEventListener("mouseup", updateSelectionWordCount);
-  window.addEventListener("resize", renderSectionWordLimits);
+  window.addEventListener("resize", () => {
+    renderSectionWordLimits();
+    renderPageBreaks();
+  });
 
   renderSectionWordLimits();
+  renderPageBreaks();
   updateSelectionWordCount();
 })();
 </script>
