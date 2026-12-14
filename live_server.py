@@ -358,6 +358,44 @@ UI_INJECT_TEMPLATE = r"""
     font-size: 11px;
     opacity: 0.75;
   }
+  #__diff_nav {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0 2px 10px;
+    padding: 5px 8px;
+    background: #1f2937;
+    border: 1px solid #374151;
+    border-radius: 6px;
+    font-size: 11.5px;
+    color: #d1d5db;
+  }
+  #__diff_nav.visible {
+    display: flex;
+  }
+  #__diff_nav button {
+    background: #111827;
+    color: #e5e7eb;
+    border: 1px solid #374151;
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: 12px;
+    cursor: pointer;
+    line-height: 1.2;
+    transition: background 0.15s ease, transform 0.18s var(--__spring_snappy);
+  }
+  #__diff_nav button:hover {
+    background: #374151;
+  }
+  #__diff_nav button:active {
+    transform: scale(0.9);
+  }
+  #__diff_nav_label {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    color: #9ca3af;
+  }
   ins.__diff_add {
     background: rgba(34, 197, 94, 0.24);
     color: inherit;
@@ -369,6 +407,10 @@ UI_INJECT_TEMPLATE = r"""
     color: inherit;
     text-decoration: line-through;
     border-radius: 2px;
+  }
+  ins.__diff_add.__diff_focus,
+  del.__diff_del.__diff_focus {
+    box-shadow: 0 0 0 2px #3b82f6;
   }
 
   /* Inline comment highlights */
@@ -907,6 +949,11 @@ UI_INJECT_TEMPLATE = r"""
     <h3>Edit History</h3>
     <button type="button" id="__toggle_history_btn" class="__pane_toggle_btn" title="Hide Edit History" aria-label="Hide Edit History">&laquo;</button>
   </div>
+  <div id="__diff_nav">
+    <button type="button" id="__diff_prev" title="Previous edit in this revision">&lsaquo;</button>
+    <span id="__diff_nav_label">1 / 1</span>
+    <button type="button" id="__diff_next" title="Next edit in this revision">&rsaquo;</button>
+  </div>
   __SIDEBAR_ITEMS__
 </aside>
 
@@ -958,12 +1005,9 @@ UI_INJECT_TEMPLATE = r"""
   const FILTER_KEY = "live_comments_filter";
   const params = new URLSearchParams(location.search);
   const saved = sessionStorage.getItem(SCROLL_KEY);
+  const restoredScrollY = saved !== null ? (parseInt(saved, 10) || 0) : null;
   if (saved !== null) {
-    window.scrollTo(0, parseInt(saved, 10) || 0);
     sessionStorage.removeItem(SCROLL_KEY);
-  } else if (params.has("rev")) {
-    const firstDiff = document.querySelector("ins.__diff_add, del.__diff_del");
-    if (firstDiff) firstDiff.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   const PAGE_VERSION = "__PAGE_VERSION__";
@@ -1000,7 +1044,7 @@ UI_INJECT_TEMPLATE = r"""
     if (!iso) return "";
     try {
       const d = new Date(iso);
-      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
     } catch {
       return iso;
     }
@@ -1748,7 +1792,58 @@ UI_INJECT_TEMPLATE = r"""
   renderSectionWordLimits();
   renderPageBreaks();
   updateSelectionWordCount();
-  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("__ui_ready")));
+
+  // Group diff highlights into jumpable hunks after zoom & page breaks settle
+  const diffNavEl = document.getElementById("__diff_nav");
+  const diffNavLabelEl = document.getElementById("__diff_nav_label");
+  const diffPrevBtn = document.getElementById("__diff_prev");
+  const diffNextBtn = document.getElementById("__diff_next");
+  const diffHunks = [];
+  Array.from(docMainEl.querySelectorAll("ins.__diff_add, del.__diff_del")).forEach((el) => {
+    const prev = diffHunks[diffHunks.length - 1];
+    if (prev && prev.parentElement === el.parentElement && Math.abs(el.getBoundingClientRect().top - prev.getBoundingClientRect().top) < 28) {
+      return;
+    }
+    diffHunks.push(el);
+  });
+  let activeDiffIdx = 0;
+
+  function jumpToDiff(idx, smooth) {
+    if (!diffHunks.length) return;
+    activeDiffIdx = ((idx % diffHunks.length) + diffHunks.length) % diffHunks.length;
+    const target = diffHunks[activeDiffIdx];
+    docMainEl.querySelectorAll(".__diff_focus").forEach((n) => n.classList.remove("__diff_focus"));
+    target.classList.add("__diff_focus");
+    if (diffNavLabelEl) diffNavLabelEl.textContent = `${activeDiffIdx + 1} / ${diffHunks.length}`;
+    const rect = target.getBoundingClientRect();
+    const topY = Math.max(0, window.scrollY + rect.top - Math.round(window.innerHeight * 0.36));
+    window.scrollTo({ top: topY, behavior: smooth ? "smooth" : "auto" });
+    setTimeout(() => target.classList.remove("__diff_focus"), 1600);
+  }
+
+  if (params.has("rev") && diffHunks.length && diffNavEl) {
+    diffNavEl.classList.add("visible");
+    diffNavLabelEl.textContent = `1 / ${diffHunks.length}`;
+    diffPrevBtn.addEventListener("click", () => jumpToDiff(activeDiffIdx - 1, true));
+    diffNextBtn.addEventListener("click", () => jumpToDiff(activeDiffIdx + 1, true));
+  }
+
+  const activeHistItem = document.querySelector("#__history_sidebar a.hist-item.active");
+  if (activeHistItem && params.has("rev") && diffHunks.length) {
+    activeHistItem.addEventListener("click", (e) => {
+      e.preventDefault();
+      jumpToDiff(activeDiffIdx + 1, true);
+    });
+  }
+
+  requestAnimationFrame(() => {
+    if (restoredScrollY !== null) {
+      window.scrollTo(0, restoredScrollY);
+    } else if (params.has("rev") && diffHunks.length) {
+      jumpToDiff(0, true);
+    }
+    requestAnimationFrame(() => document.body.classList.add("__ui_ready"));
+  });
 })();
 </script>
 """
@@ -1818,7 +1913,7 @@ def build_diff_html(prev_html: str, curr_html: str):
     if len(summary) > 34:
         summary = summary[:31] + "…"
     diff_main = m_curr.group(1) + "".join(pieces) + m_curr.group(3)
-    return curr_html[: m_curr.start()] + diff_main + curr_html[m_curr.end() :], (summary or "Updated")
+    return curr_html[: m_curr.start()] + diff_main + curr_html[m_curr.end() :], (summary or "Style / layout tweak")
 
 
 def materials_signature():
@@ -1862,7 +1957,7 @@ def refresh_state():
             if not hist:
                 hist.append({
                     "id": 0,
-                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
                     "html": new_html,
                     "diff_html": new_html,
                     "summary": "Initial snapshot",
@@ -1871,7 +1966,7 @@ def refresh_state():
                 diff_html, summary = build_diff_html(hist[-1]["html"], new_html)
                 hist.append({
                     "id": len(hist),
-                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
                     "html": new_html,
                     "diff_html": diff_html,
                     "summary": summary,
