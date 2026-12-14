@@ -49,10 +49,49 @@ STATE = {
 
 UI_INJECT_TEMPLATE = r"""
 <style id="__live_ui_css">
+  :root {
+    --__spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --__spring_snappy: cubic-bezier(0.22, 1.48, 0.36, 1);
+    --__spring_soft: cubic-bezier(0.28, 1.32, 0.52, 1);
+  }
+  @keyframes __pop_in {
+    0% { opacity: 0; transform: scale(0.82) translateY(6px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  @keyframes __tab_enter {
+    0% { opacity: 0; transform: translateY(10px) scale(0.985); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes __work_enter {
+    0% { opacity: 0.72; transform: translateY(8px) scale(0.988); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes __zoom_in_bounce {
+    0% { transform: scale(0.965); }
+    62% { transform: scale(1.016); }
+    100% { transform: scale(1); }
+  }
+  @keyframes __zoom_out_bounce {
+    0% { transform: scale(1.035); }
+    62% { transform: scale(0.986); }
+    100% { transform: scale(1); }
+  }
+  @keyframes __label_pop {
+    0% { transform: scale(0.82); }
+    60% { transform: scale(1.16); }
+    100% { transform: scale(1); }
+  }
+  @keyframes __gap_spring {
+    0% { opacity: 0; transform: scaleY(0.35); }
+    100% { opacity: 1; transform: scaleY(1); }
+  }
   body {
     padding-top: 66px !important;
     padding-left: 245px !important;
     padding-right: 435px !important;
+  }
+  body.__ui_ready {
+    transition: padding-left 0.38s var(--__spring_soft), padding-right 0.38s var(--__spring_soft);
   }
   body.__history_collapsed {
     padding-left: 24px !important;
@@ -87,17 +126,22 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.24s var(--__spring_snappy);
   }
   #__top_tabs button.top-tab:hover {
     background: #1e293b;
     color: #f3f4f6;
+    transform: translateY(-1px) scale(1.03);
+  }
+  #__top_tabs button.top-tab:active {
+    transform: scale(0.93);
   }
   #__top_tabs button.top-tab.active {
     background: #2563eb;
     border-color: #3b82f6;
     color: #ffffff;
     font-weight: 600;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
   }
   #__material_viewer {
     position: fixed;
@@ -107,6 +151,9 @@ UI_INJECT_TEMPLATE = r"""
     bottom: 0;
     background: #1e293b;
     z-index: 10000;
+  }
+  #__material_viewer.__anim_enter {
+    animation: __tab_enter 0.34s var(--__spring) both;
   }
   body.__viewing_material {
     overflow: hidden;
@@ -122,11 +169,19 @@ UI_INJECT_TEMPLATE = r"""
   body.__viewing_material #__wc_hud {
     display: none !important;
   }
+  body.__ui_ready #__history_sidebar,
+  body.__ui_ready #__comments_sidebar {
+    transition: transform 0.38s var(--__spring), opacity 0.24s ease;
+  }
   body.__history_collapsed #__history_sidebar {
-    display: none;
+    transform: translateX(-106%);
+    opacity: 0;
+    pointer-events: none;
   }
   body.__comments_collapsed #__comments_sidebar {
-    display: none;
+    transform: translateX(106%);
+    opacity: 0;
+    pointer-events: none;
   }
   .__pane_toggle_btn {
     background: transparent;
@@ -137,12 +192,16 @@ UI_INJECT_TEMPLATE = r"""
     font-size: 13px;
     line-height: 1;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
   }
   .__pane_toggle_btn:hover {
     background: #1f2937;
     border-color: #374151;
     color: #f3f4f6;
+    transform: scale(1.14);
+  }
+  .__pane_toggle_btn:active {
+    transform: scale(0.86);
   }
   #__history_header {
     display: flex;
@@ -162,7 +221,9 @@ UI_INJECT_TEMPLATE = r"""
   }
   #__reopen_history_btn,
   #__reopen_comments_btn {
-    display: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     position: fixed;
     z-index: 10001;
     background: #111827;
@@ -176,30 +237,42 @@ UI_INJECT_TEMPLATE = r"""
     cursor: pointer;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     user-select: none;
-    transition: background 0.15s ease, color 0.15s ease;
+    opacity: 0;
+    pointer-events: none;
   }
-  #__reopen_history_btn:hover,
-  #__reopen_comments_btn:hover {
-    background: #1f2937;
-    color: #f3f4f6;
+  body.__ui_ready #__reopen_history_btn,
+  body.__ui_ready #__reopen_comments_btn {
+    transition: transform 0.36s var(--__spring), opacity 0.22s ease, background 0.16s ease, color 0.16s ease;
   }
   #__reopen_history_btn {
     top: 52px;
     left: 12px;
+    transform: translateX(-22px) scale(0.82);
   }
   #__reopen_comments_btn {
     top: 126px;
     right: 14px;
+    transform: translateX(22px) scale(0.82);
   }
   body.__history_collapsed #__reopen_history_btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0) scale(1);
   }
   body.__comments_collapsed #__reopen_comments_btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0) scale(1);
+  }
+  body.__history_collapsed #__reopen_history_btn:hover,
+  body.__comments_collapsed #__reopen_comments_btn:hover {
+    background: #1f2937;
+    color: #f3f4f6;
+    transform: translateY(-1px) scale(1.06);
+  }
+  body.__history_collapsed #__reopen_history_btn:active,
+  body.__comments_collapsed #__reopen_comments_btn:active {
+    transform: scale(0.92);
   }
   body.__comments_collapsed #__zoom_controls,
   body.__comments_collapsed #__page_breaks_btn,
@@ -238,9 +311,14 @@ UI_INJECT_TEMPLATE = r"""
     color: #e5e7eb;
     text-decoration: none;
     line-height: 1.35;
+    transition: background 0.16s ease, transform 0.24s var(--__spring_snappy);
   }
   #__history_sidebar a.hist-item:hover {
     background: #1f2937;
+    transform: translateX(3px);
+  }
+  #__history_sidebar a.hist-item:active {
+    transform: scale(0.97);
   }
   #__history_sidebar a.hist-item.active {
     background: #2563eb;
@@ -355,6 +433,13 @@ UI_INJECT_TEMPLATE = r"""
     padding: 4px 6px;
     font-size: 11px;
     cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
+  }
+  #__comments_filters button:hover {
+    transform: translateY(-1px) scale(1.03);
+  }
+  #__comments_filters button:active {
+    transform: scale(0.93);
   }
   #__comments_filters button.active {
     background: #2563eb;
@@ -376,15 +461,21 @@ UI_INJECT_TEMPLATE = r"""
     margin-bottom: 10px;
     cursor: pointer;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
-    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    transition: border-color 0.16s ease, background 0.16s ease, transform 0.28s var(--__spring_snappy), box-shadow 0.2s ease;
   }
   .c-card:hover {
     background: #263143;
+    transform: translateY(-2px) scale(1.015);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  }
+  .c-card:active {
+    transform: scale(0.985);
   }
   .c-card.active {
     border-color: #fbbf24;
     background: #293548;
-    box-shadow: 0 0 0 1px #fbbf24;
+    box-shadow: 0 0 0 1px #fbbf24, 0 6px 16px rgba(251, 191, 36, 0.16);
+    transform: translateX(-3px);
   }
   .c-card.resolved {
     opacity: 0.6;
@@ -516,9 +607,15 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 600;
     cursor: pointer;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+    animation: __pop_in 0.28s var(--__spring) both;
+    transition: background 0.15s ease, transform 0.22s var(--__spring_snappy);
   }
   #__selection_comment_btn:hover {
     background: #1f2937;
+    transform: translateY(-2px) scale(1.07);
+  }
+  #__selection_comment_btn:active {
+    transform: scale(0.92);
   }
 
   /* Zoom controls on the left edge of Comments sidebar */
@@ -538,6 +635,9 @@ UI_INJECT_TEMPLATE = r"""
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
     user-select: none;
   }
+  body.__ui_ready #__zoom_controls {
+    transition: right 0.38s var(--__spring), transform 0.24s var(--__spring_snappy);
+  }
   #__zoom_controls button {
     background: transparent;
     color: #e5e7eb;
@@ -548,10 +648,15 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 600;
     cursor: pointer;
     line-height: 1;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.22s var(--__spring_snappy);
   }
   #__zoom_controls button:hover {
     background: #1f2937;
     color: #ffffff;
+    transform: scale(1.12);
+  }
+  #__zoom_controls button:active {
+    transform: scale(0.84);
   }
   #__zoom_controls #__zoom_label {
     min-width: 44px;
@@ -559,6 +664,9 @@ UI_INJECT_TEMPLATE = r"""
     font-variant-numeric: tabular-nums;
     color: #9ca3af;
     font-weight: 500;
+  }
+  #__zoom_controls #__zoom_label.__label_pop {
+    animation: __label_pop 0.28s var(--__spring) both;
   }
 
   /* Page breaks toggle directly below zoom controls */
@@ -578,11 +686,18 @@ UI_INJECT_TEMPLATE = r"""
     cursor: pointer;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     user-select: none;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
+  }
+  body.__ui_ready #__page_breaks_btn {
+    transition: right 0.38s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.24s var(--__spring_snappy);
   }
   #__page_breaks_btn:hover {
     background: #1f2937;
     color: #f3f4f6;
+    transform: translateY(-1px) scale(1.06);
+  }
+  #__page_breaks_btn:active {
+    transform: scale(0.91);
   }
   #__page_breaks_btn.active {
     background: #2563eb;
@@ -592,6 +707,16 @@ UI_INJECT_TEMPLATE = r"""
   }
   main.document {
     position: relative;
+    transform-origin: top center;
+  }
+  main.document.__anim_work_enter {
+    animation: __work_enter 0.34s var(--__spring) both;
+  }
+  main.document.__anim_zoom_in {
+    animation: __zoom_in_bounce 0.32s var(--__spring) both;
+  }
+  main.document.__anim_zoom_out {
+    animation: __zoom_out_bounce 0.32s var(--__spring) both;
   }
   body.__show_page_breaks hr.page-break {
     display: none;
@@ -614,6 +739,7 @@ UI_INJECT_TEMPLATE = r"""
     padding-right: 16px;
     pointer-events: none;
     user-select: none;
+    animation: __gap_spring 0.3s var(--__spring) both;
   }
   .__page_gap::marker {
     content: "";
@@ -645,9 +771,13 @@ UI_INJECT_TEMPLATE = r"""
     user-select: none;
     transition: border-color 0.15s ease, color 0.15s ease;
   }
+  body.__ui_ready #__wc_hud {
+    transition: right 0.38s var(--__spring), border-color 0.18s ease, color 0.18s ease, transform 0.24s var(--__spring_snappy);
+  }
   #__wc_hud.has-selection {
     border-color: #3b82f6;
     color: #f9fafb;
+    transform: translateY(-2px) scale(1.03);
   }
   #__wc_hud .wc-over {
     color: #fca5a5;
@@ -702,6 +832,12 @@ UI_INJECT_TEMPLATE = r"""
     font-weight: 600;
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
   @media print {
     body {
       padding-top: 0 !important;
@@ -1181,7 +1317,15 @@ UI_INJECT_TEMPLATE = r"""
   const materialViewerEl = document.getElementById("__material_viewer");
   const materialFrameEl = document.getElementById("__material_frame");
 
-  function switchTab(tabId) {
+  function triggerAnim(el, cls) {
+    if (!el) return;
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
+  }
+
+  function switchTab(tabId, animate) {
     const mat = MATERIALS.find((m) => m.id === tabId);
     const activeId = mat ? mat.id : "work";
     sessionStorage.setItem(TAB_KEY, activeId);
@@ -1194,18 +1338,18 @@ UI_INJECT_TEMPLATE = r"""
       if (materialFrameEl.getAttribute("src") !== mat.url) {
         materialFrameEl.setAttribute("src", mat.url);
       }
+      if (animate) triggerAnim(materialViewerEl, "__anim_enter");
     } else {
       document.body.classList.remove("__viewing_material");
       materialViewerEl.style.display = "none";
+      if (animate) triggerAnim(docMainEl, "__anim_work_enter");
     }
   }
 
   topTabsEl.addEventListener("click", (e) => {
     const btn = e.target.closest("button.top-tab");
-    if (btn) switchTab(btn.dataset.tab);
+    if (btn) switchTab(btn.dataset.tab, true);
   });
-
-  switchTab(sessionStorage.getItem(TAB_KEY) || "work");
 
   const ZOOM_KEY = "live_doc_zoom";
   const zoomControlsEl = document.getElementById("__zoom_controls");
@@ -1214,23 +1358,35 @@ UI_INJECT_TEMPLATE = r"""
   let currentZoom = parseInt(sessionStorage.getItem(ZOOM_KEY) || "100", 10);
   if (Number.isNaN(currentZoom) || currentZoom < 60 || currentZoom > 160) currentZoom = 100;
 
-  function applyZoom(pct) {
+  switchTab(sessionStorage.getItem(TAB_KEY) || "work", false);
+
+  function applyZoom(pct, animate) {
+    const prevZoom = currentZoom;
     currentZoom = Math.min(160, Math.max(60, pct));
     sessionStorage.setItem(ZOOM_KEY, String(currentZoom));
     docMainEl.style.zoom = (currentZoom / 100).toFixed(2);
     zoomLabelEl.textContent = currentZoom + "%";
+    if (animate && currentZoom !== prevZoom) {
+      docMainEl.classList.remove("__anim_zoom_in", "__anim_zoom_out");
+      triggerAnim(docMainEl, currentZoom > prevZoom ? "__anim_zoom_in" : "__anim_zoom_out");
+      triggerAnim(zoomLabelEl, "__label_pop");
+      setTimeout(() => {
+        renderSectionWordLimits();
+        renderPageBreaks();
+      }, 340);
+    }
   }
 
   zoomControlsEl.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-zoom]");
     if (!btn) return;
     const action = btn.dataset.zoom;
-    if (action === "in") applyZoom(currentZoom + 10);
-    else if (action === "out") applyZoom(currentZoom - 10);
-    else if (action === "reset") applyZoom(100);
+    if (action === "in") applyZoom(currentZoom + 10, true);
+    else if (action === "out") applyZoom(currentZoom - 10, true);
+    else if (action === "reset") applyZoom(100, true);
   });
 
-  applyZoom(currentZoom);
+  applyZoom(currentZoom, false);
 
   renderComments();
 
@@ -1506,22 +1662,27 @@ UI_INJECT_TEMPLATE = r"""
   const toggleCommBtn = document.getElementById("__toggle_comments_btn");
   const reopenCommBtn = document.getElementById("__reopen_comments_btn");
 
+  let paneRelayoutTimer = null;
+  function schedulePaneRelayout() {
+    renderSectionWordLimits();
+    renderPageBreaks();
+    if (paneRelayoutTimer) clearTimeout(paneRelayoutTimer);
+    paneRelayoutTimer = setTimeout(() => {
+      renderSectionWordLimits();
+      renderPageBreaks();
+    }, 400);
+  }
+
   function setHistoryCollapsed(collapsed, skipRender) {
     document.body.classList.toggle("__history_collapsed", !!collapsed);
     sessionStorage.setItem(HIST_COLLAPSED_KEY, collapsed ? "1" : "0");
-    if (!skipRender) {
-      renderSectionWordLimits();
-      renderPageBreaks();
-    }
+    if (!skipRender) schedulePaneRelayout();
   }
 
   function setCommentsCollapsed(collapsed, skipRender) {
     document.body.classList.toggle("__comments_collapsed", !!collapsed);
     sessionStorage.setItem(COMM_COLLAPSED_KEY, collapsed ? "1" : "0");
-    if (!skipRender) {
-      renderSectionWordLimits();
-      renderPageBreaks();
-    }
+    if (!skipRender) schedulePaneRelayout();
   }
 
   toggleHistBtn.addEventListener("click", () => setHistoryCollapsed(true));
@@ -1542,6 +1703,7 @@ UI_INJECT_TEMPLATE = r"""
   renderSectionWordLimits();
   renderPageBreaks();
   updateSelectionWordCount();
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add("__ui_ready")));
 })();
 </script>
 """
