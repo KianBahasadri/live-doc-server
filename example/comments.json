@@ -1,0 +1,26 @@
+[
+  {
+    "id": "demo-01",
+    "author": "Editor",
+    "role": "reviewer",
+    "createdTime": "2026-01-15T12:00:00Z",
+    "quote": "logging bean temperature, airflow, and first-crack timing every thirty seconds",
+    "anchor": "logging bean temperature, airflow, and first-crack timing every thirty seconds",
+    "note": "",
+    "content": "Consider mentioning ambient room humidity here as well—it affects drying time.",
+    "resolved": false,
+    "replies": []
+  },
+  {
+    "id": "demo-02",
+    "author": "Author",
+    "role": "user",
+    "createdTime": "2026-01-15T12:05:00Z",
+    "quote": "Cool the beans rapidly on a perforated tray",
+    "anchor": "Cool the beans rapidly on a perforated tray",
+    "note": "",
+    "content": "Add target cooling time (under 4 minutes).",
+    "resolved": false,
+    "replies": []
+  }
+]

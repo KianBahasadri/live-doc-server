@@ -1,0 +1,1715 @@
+#!/usr/bin/env python3
+"""Reusable live-reload server with SSE instant refresh, edit-history diff sidebar, and interactive comments.
+
+Usage:
+    python3 live_server.py ./example
+    PORT=8765 python3 live_server.py /path/to/your-draft --author "Your Name"
+"""
+
+import argparse
+import difflib
+import html
+import http.server
+import json
+import mimetypes
+import os
+import re
+import socketserver
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+SCRIPT_PATH = Path(__file__).resolve()
+SCRIPT_MTIME = SCRIPT_PATH.stat().st_mtime_ns
+BOOT_ID = uuid.uuid4().hex[:8]
+TARGET_DIR = BASE_DIR / "example"
+TARGET_FILE = TARGET_DIR / "index.html"
+COMMENTS_FILE = TARGET_DIR / "comments.json"
+PORT = int(os.environ.get("PORT", "8765"))
+DEFAULT_AUTHOR = os.environ.get("LIVE_DOC_AUTHOR", "Author")
+
+LOCK = threading.Lock()
+COND = threading.Condition(LOCK)
+HTTPD = None
+RESTART_EVENT = threading.Event()
+STATE = {
+    "version": None,
+    "html_mtime": None,
+    "comments_mtime": None,
+    "materials_sig": None,
+    # Each entry: {"id": int, "time": str, "html": str, "diff_html": str, "summary": str}
+    "history": [],
+    "comments": [],
+}
+
+UI_INJECT_TEMPLATE = r"""
+<style id="__live_ui_css">
+  body {
+    padding-top: 66px !important;
+    padding-left: 245px !important;
+    padding-right: 435px !important;
+  }
+  #__top_tabs {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 42px;
+    background: #0f172a;
+    border-bottom: 1px solid #374151;
+    z-index: 10002;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 14px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow-x: auto;
+    user-select: none;
+  }
+  #__top_tabs button.top-tab {
+    background: transparent;
+    color: #9ca3af;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  #__top_tabs button.top-tab:hover {
+    background: #1e293b;
+    color: #f3f4f6;
+  }
+  #__top_tabs button.top-tab.active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  #__material_viewer {
+    position: fixed;
+    top: 42px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: #1e293b;
+    z-index: 10000;
+  }
+  body.__viewing_material {
+    overflow: hidden;
+  }
+  body.__viewing_material #__history_sidebar,
+  body.__viewing_material #__comments_sidebar,
+  body.__viewing_material main,
+  body.__viewing_material #__selection_comment_btn,
+  body.__viewing_material #__zoom_controls,
+  body.__viewing_material #__wc_hud {
+    display: none !important;
+  }
+  #__history_sidebar {
+    position: fixed;
+    top: 42px;
+    left: 0;
+    bottom: 0;
+    width: 230px;
+    background: #111827;
+    color: #e5e7eb;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    padding: 14px 10px;
+    overflow-y: auto;
+    z-index: 9999;
+    border-right: 1px solid #374151;
+    user-select: none;
+  }
+  #__history_sidebar h3 {
+    margin: 0 0 10px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9ca3af;
+    padding: 0 6px;
+  }
+  #__history_sidebar a.hist-item {
+    display: block;
+    padding: 7px 9px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    color: #e5e7eb;
+    text-decoration: none;
+    line-height: 1.35;
+  }
+  #__history_sidebar a.hist-item:hover {
+    background: #1f2937;
+  }
+  #__history_sidebar a.hist-item.active {
+    background: #2563eb;
+    color: #ffffff;
+  }
+  #__history_sidebar .hist-meta {
+    display: block;
+    font-size: 11px;
+    opacity: 0.75;
+  }
+  ins.__diff_add {
+    background: rgba(34, 197, 94, 0.24);
+    color: inherit;
+    text-decoration: none;
+    border-radius: 2px;
+  }
+  del.__diff_del {
+    background: rgba(239, 68, 68, 0.24);
+    color: inherit;
+    text-decoration: line-through;
+    border-radius: 2px;
+  }
+
+  /* Inline comment highlights */
+  mark.__comment_hl {
+    background: rgba(251, 191, 36, 0.28);
+    border-bottom: 2px solid #d97706;
+    color: inherit;
+    border-radius: 2px;
+    cursor: pointer;
+    padding: 0 1px;
+    transition: background 0.18s ease, box-shadow 0.18s ease;
+  }
+  mark.__comment_hl:hover,
+  mark.__comment_hl.active {
+    background: rgba(251, 191, 36, 0.58);
+    box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.35);
+  }
+  mark.__comment_hl.resolved {
+    background: rgba(156, 163, 175, 0.18);
+    border-bottom: 1px dashed #9ca3af;
+  }
+  mark.__comment_hl.author-agent {
+    background: rgba(167, 139, 250, 0.24);
+    border-bottom-color: #7c3aed;
+  }
+  mark.__comment_hl.author-agent:hover,
+  mark.__comment_hl.author-agent.active {
+    background: rgba(167, 139, 250, 0.48);
+  }
+  mark.__comment_hl.author-user {
+    background: rgba(96, 165, 250, 0.24);
+    border-bottom-color: #2563eb;
+  }
+  mark.__comment_hl.author-user:hover,
+  mark.__comment_hl.author-user.active {
+    background: rgba(96, 165, 250, 0.48);
+  }
+
+  /* Right Comments Sidebar */
+  #__comments_sidebar {
+    position: fixed;
+    top: 42px;
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    background: transparent;
+    color: #111827;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+  }
+  #__comments_header {
+    padding: 14px 14px 10px;
+    border-bottom: 1px solid #d1d5db;
+    flex-shrink: 0;
+  }
+  #__comments_header_top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  #__comments_header h3 {
+    margin: 0;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #4b5563;
+  }
+  #__comments_count {
+    background: #e5e7eb;
+    color: #1f2937;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  #__comments_filters {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  #__comments_filters button {
+    flex: 1;
+    background: #ffffff;
+    color: #4b5563;
+    border: 1px solid #d1d5db;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  #__comments_filters button.active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #fff;
+    font-weight: 600;
+  }
+  #__comments_list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 12px 24px;
+  }
+  .c-card {
+    background: #1f2937;
+    color: #f3f4f6;
+    border: 1px solid #374151;
+    border-radius: 7px;
+    padding: 10px 11px;
+    margin-bottom: 10px;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+  }
+  .c-card:hover {
+    background: #263143;
+  }
+  .c-card.active {
+    border-color: #fbbf24;
+    background: #293548;
+    box-shadow: 0 0 0 1px #fbbf24;
+  }
+  .c-card.resolved {
+    opacity: 0.6;
+  }
+  .c-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+  .c-author {
+    font-weight: 600;
+    font-size: 12px;
+    color: #f9fafb;
+  }
+  .c-quote {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 11.5px;
+    font-style: italic;
+    color: #9ca3af;
+    margin: 4px 0 7px;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .c-note {
+    font-size: 10.5px;
+    color: #f59e0b;
+    margin: -3px 0 6px;
+  }
+  .c-body {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #f3f4f6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .c-replies {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid #374151;
+  }
+  .c-reply {
+    font-size: 12px;
+    margin-bottom: 6px;
+    padding-left: 7px;
+    border-left: 2px solid #4b5563;
+  }
+  .c-reply-author {
+    font-weight: 600;
+    color: #d1d5db;
+    font-size: 11px;
+  }
+  .c-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .c-actions button {
+    background: #111827;
+    color: #d1d5db;
+    border: 1px solid #374151;
+    border-radius: 4px;
+    padding: 3px 7px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .c-actions button:hover {
+    background: #374151;
+    color: #fff;
+  }
+  .c-reply-form,
+  #__new_comment_box {
+    margin-top: 8px;
+    background: #111827;
+    border: 1px solid #4b5563;
+    border-radius: 6px;
+    padding: 8px;
+  }
+  .c-reply-form textarea,
+  #__new_comment_box textarea,
+  #__new_comment_box input {
+    width: 100%;
+    background: #1f2937;
+    color: #f9fafb;
+    border: 1px solid #374151;
+    border-radius: 4px;
+    padding: 6px 7px;
+    font-family: inherit;
+    font-size: 12px;
+    margin-bottom: 6px;
+    resize: vertical;
+  }
+  .c-form-btns {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+  }
+  .c-form-btns button {
+    padding: 4px 9px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    cursor: pointer;
+    border: 1px solid #374151;
+    background: #1f2937;
+    color: #e5e7eb;
+  }
+  .c-form-btns button.primary {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* Floating "+ Comment" button on text selection */
+  #__selection_comment_btn {
+    position: fixed;
+    display: none;
+    z-index: 10001;
+    background: #111827;
+    color: #fbbf24;
+    border: 1px solid #d97706;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  #__selection_comment_btn:hover {
+    background: #1f2937;
+  }
+
+  /* Zoom controls on the left edge of Comments sidebar */
+  #__zoom_controls {
+    position: fixed;
+    top: 54px;
+    right: 350px;
+    z-index: 10001;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    background: #111827;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 3px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    user-select: none;
+  }
+  #__zoom_controls button {
+    background: transparent;
+    color: #e5e7eb;
+    border: none;
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1;
+  }
+  #__zoom_controls button:hover {
+    background: #1f2937;
+    color: #ffffff;
+  }
+  #__zoom_controls #__zoom_label {
+    min-width: 44px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: #9ca3af;
+    font-weight: 500;
+  }
+
+  /* Bottom-right selection & section word count HUD */
+  #__wc_hud {
+    position: fixed;
+    bottom: 16px;
+    right: 350px;
+    z-index: 10001;
+    background: #111827;
+    color: #e5e7eb;
+    border: 1px solid #374151;
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    user-select: none;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  #__wc_hud.has-selection {
+    border-color: #3b82f6;
+    color: #f9fafb;
+  }
+  #__wc_hud .wc-over {
+    color: #fca5a5;
+    font-weight: 700;
+  }
+  #__wc_hud .wc-ok,
+  #__wc_hud .wc-under {
+    color: #d1d5db;
+    font-weight: 500;
+  }
+
+  /* Per-section low-contrast bracket + neutral n / x chip outside the page */
+  [data-word-max],
+  [data-word-limit] {
+    position: relative;
+  }
+  .__section_wc_bracket {
+    position: absolute;
+    width: 10px;
+    border-top: 1.5px solid rgba(100, 116, 139, 0.35);
+    border-right: 1.5px solid rgba(100, 116, 139, 0.35);
+    border-bottom: 1.5px solid rgba(100, 116, 139, 0.35);
+    border-radius: 0 5px 5px 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .__section_wc_bracket.over {
+    border-color: rgba(220, 38, 38, 0.7);
+  }
+  .__section_wc_badge {
+    position: absolute;
+    top: 50%;
+    left: calc(100% + 8px);
+    transform: translateY(-50%);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #6b7280;
+    user-select: none;
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+  .__section_wc_badge.over {
+    background: #fef2f2;
+    border-color: #dc2626;
+    color: #991b1b;
+    font-weight: 600;
+  }
+
+  @media print {
+    body {
+      padding-top: 0 !important;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+    }
+    main.document {
+      zoom: 1 !important;
+    }
+    #__top_tabs,
+    #__material_viewer,
+    #__history_sidebar,
+    #__comments_sidebar,
+    #__selection_comment_btn,
+    #__zoom_controls,
+    #__wc_hud,
+    .__section_wc_bracket,
+    .__section_wc_badge {
+      display: none !important;
+    }
+    body.__viewing_material main {
+      display: block !important;
+    }
+    ins.__diff_add { background: transparent !important; }
+    del.__diff_del { display: none !important; }
+    mark.__comment_hl {
+      background: transparent !important;
+      border-bottom: none !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+    }
+  }
+</style>
+
+<nav id="__top_tabs">
+  <button type="button" class="top-tab active" data-tab="work">My Work</button>
+  __TOP_TAB_BUTTONS__
+</nav>
+
+<div id="__material_viewer" style="display:none;">
+  <iframe id="__material_frame" style="width:100%;height:100%;border:0;background:#fff;"></iframe>
+</div>
+
+<aside id="__history_sidebar">
+  <h3>Edit History</h3>
+  __SIDEBAR_ITEMS__
+</aside>
+
+<aside id="__comments_sidebar">
+  <div id="__comments_header">
+    <div id="__comments_header_top">
+      <h3>Comments</h3>
+      <span id="__comments_count">0</span>
+    </div>
+    <div id="__comments_filters">
+      <button type="button" data-filter="open" class="active">Open</button>
+      <button type="button" data-filter="resolved">Resolved</button>
+      <button type="button" data-filter="all">All</button>
+    </div>
+    <div id="__new_comment_box" style="display:none;">
+      <div id="__new_comment_quote" class="c-quote" style="display:none;"></div>
+      <input type="text" id="__new_comment_author" placeholder="Author" value="__DEFAULT_AUTHOR__">
+      <textarea id="__new_comment_text" rows="3" placeholder="Write a comment..."></textarea>
+      <div class="c-form-btns">
+        <button type="button" id="__new_comment_cancel">Cancel</button>
+        <button type="button" id="__new_comment_submit" class="primary">Post</button>
+      </div>
+    </div>
+  </div>
+  <div id="__comments_list"></div>
+</aside>
+
+<button type="button" id="__selection_comment_btn">+ Comment</button>
+
+<div id="__zoom_controls" title="Document zoom">
+  <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+  <button type="button" data-zoom="reset" id="__zoom_label" title="Reset zoom">100%</button>
+  <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+</div>
+
+<div id="__wc_hud"></div>
+
+<script id="__live_ui_js">
+(function () {
+  const SCROLL_KEY = "live_reload_scroll_y";
+  const FILTER_KEY = "live_comments_filter";
+  const params = new URLSearchParams(location.search);
+  const saved = sessionStorage.getItem(SCROLL_KEY);
+  if (saved !== null) {
+    window.scrollTo(0, parseInt(saved, 10) || 0);
+    sessionStorage.removeItem(SCROLL_KEY);
+  } else if (params.has("rev")) {
+    const firstDiff = document.querySelector("ins.__diff_add, del.__diff_del");
+    if (firstDiff) firstDiff.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  const PAGE_VERSION = "__PAGE_VERSION__";
+  const es = new EventSource("/__events");
+  es.onmessage = (ev) => {
+    if (ev.data && ev.data !== PAGE_VERSION) {
+      sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
+      location.reload();
+    }
+  };
+
+  const DEFAULT_AUTHOR = __DEFAULT_AUTHOR_JSON__;
+  let COMMENTS = __COMMENTS_JSON__;
+  let currentFilter = sessionStorage.getItem(FILTER_KEY) || "open";
+  let pendingQuote = "";
+
+  function authorClass(c) {
+    const r = (c.role || "").toLowerCase();
+    const a = (c.author || "").toLowerCase();
+    if (r === "agent" || a.includes("antigravity") || a.includes("assistant")) return "author-agent";
+    if (r === "user" || a === DEFAULT_AUTHOR.toLowerCase()) return "author-user";
+    return "author-peer";
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatTime(iso) {
+    if (!iso) return "";
+    try {
+      const d = new Date(iso);
+      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return iso;
+    }
+  }
+
+  // Normalize text for flexible quote anchoring across whitespace/smart-quotes
+  function normalizeWithMap(raw) {
+    let norm = "";
+    const map = [];
+    let prevSpace = false;
+    for (let i = 0; i < raw.length; i++) {
+      let ch = raw[i];
+      if (ch === "\u2018" || ch === "\u2019") ch = "'";
+      else if (ch === "\u201c" || ch === "\u201d") ch = '"';
+      else if (ch === "\u00a0") ch = " ";
+      if (/\s/.test(ch)) {
+        if (!prevSpace && norm.length > 0) {
+          norm += " ";
+          map.push(i);
+          prevSpace = true;
+        }
+      } else {
+        norm += ch;
+        map.push(i);
+        prevSpace = false;
+      }
+    }
+    return { norm, map };
+  }
+
+  function clearHighlights() {
+    document.querySelectorAll("mark.__comment_hl").forEach((m) => {
+      const parent = m.parentNode;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+      parent.normalize();
+    });
+  }
+
+  function highlightQuoteInMain(comment) {
+    const target = (comment.anchor !== undefined ? comment.anchor : comment.quote) || "";
+    if (!target.trim()) return false;
+    const main = document.querySelector("main") || document.body;
+
+    // Collect text nodes inside main
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+        if (node.parentElement && node.parentElement.closest("del.__diff_del")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const nodes = [];
+    let full = "";
+    let n;
+    while ((n = walker.nextNode())) {
+      const start = full.length;
+      full += n.nodeValue;
+      nodes.push({ node: n, start, end: full.length });
+    }
+
+    const { norm: normDoc, map } = normalizeWithMap(full);
+    const { norm: normQuery } = normalizeWithMap(target.trim());
+    if (!normQuery) return false;
+
+    let idx = normDoc.indexOf(normQuery);
+    if (idx === -1) {
+      idx = normDoc.toLowerCase().indexOf(normQuery.toLowerCase());
+    }
+    if (idx === -1) return false;
+
+    const rawStart = map[idx];
+    const rawEnd = (idx + normQuery.length < map.length) ? map[idx + normQuery.length] : full.length;
+
+    // Wrap overlapping slices of text nodes (iterate in reverse so offsets stay valid)
+    const slices = [];
+    for (const item of nodes) {
+      if (item.end <= rawStart || item.start >= rawEnd) continue;
+      const s = Math.max(0, rawStart - item.start);
+      const e = Math.min(item.node.nodeValue.length, rawEnd - item.start);
+      if (e > s) slices.push({ node: item.node, s, e });
+    }
+    if (!slices.length) return false;
+
+    const cls = ["__comment_hl", authorClass(comment)];
+    if (comment.resolved) cls.push("resolved");
+
+    for (let i = slices.length - 1; i >= 0; i--) {
+      const { node, s, e } = slices[i];
+      const range = document.createRange();
+      range.setStart(node, s);
+      range.setEnd(node, e);
+      const mark = document.createElement("mark");
+      mark.className = cls.join(" ");
+      mark.dataset.commentId = comment.id;
+      mark.title = `${comment.author}: ${comment.content}`;
+      range.surroundContents(mark);
+    }
+    return true;
+  }
+
+  function setActiveComment(id, scrollDoc, scrollCard) {
+    document.querySelectorAll(".c-card.active").forEach((el) => el.classList.remove("active"));
+    document.querySelectorAll("mark.__comment_hl.active").forEach((el) => el.classList.remove("active"));
+    const card = document.querySelector(`.c-card[data-comment-id="${CSS.escape(id)}"]`);
+    const marks = document.querySelectorAll(`mark.__comment_hl[data-comment-id="${CSS.escape(id)}"]`);
+    if (card) {
+      card.classList.add("active");
+      if (scrollCard) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    if (marks.length) {
+      marks.forEach((m) => m.classList.add("active"));
+      if (scrollDoc) marks[0].scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function renderComments() {
+    clearHighlights();
+    const listEl = document.getElementById("__comments_list");
+    const countEl = document.getElementById("__comments_count");
+    const openCount = COMMENTS.filter((c) => !c.resolved).length;
+    countEl.textContent = `${openCount} open / ${COMMENTS.length}`;
+
+    document.querySelectorAll("#__comments_filters button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.filter === currentFilter);
+    });
+
+    const visible = COMMENTS.filter((c) => {
+      if (currentFilter === "open") return !c.resolved;
+      if (currentFilter === "resolved") return !!c.resolved;
+      return true;
+    });
+
+    for (const c of visible) {
+      highlightQuoteInMain(c);
+    }
+
+    if (!visible.length) {
+      listEl.innerHTML = `<div style="color:#6b7280;text-align:center;padding:24px 8px;">No ${currentFilter} comments.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = visible.map((c) => {
+      const aCls = authorClass(c);
+      const rCls = c.resolved ? "resolved" : "";
+      const quoteHtml = c.quote ? `<div class="c-quote">“${escapeHtml(c.quote)}”</div>` : "";
+      const noteHtml = c.note ? `<div class="c-note">${escapeHtml(c.note)}</div>` : "";
+      const repliesHtml = (c.replies && c.replies.length)
+        ? `<div class="c-replies">${c.replies.map((r) => `
+            <div class="c-reply">
+              <div class="c-reply-author">${escapeHtml(r.author)}</div>
+              <div class="c-body">${escapeHtml(r.content)}</div>
+            </div>`).join("")}</div>`
+        : "";
+      return `
+        <div class="c-card ${aCls} ${rCls}" data-comment-id="${escapeHtml(c.id)}">
+          <div class="c-meta">
+            <span class="c-author">${escapeHtml(c.author)}</span>
+          </div>
+          ${quoteHtml}
+          ${noteHtml}
+          <div class="c-body">${escapeHtml(c.content)}</div>
+          ${repliesHtml}
+          <div class="c-actions">
+            <button type="button" data-action="reply" data-id="${escapeHtml(c.id)}">Reply</button>
+            <button type="button" data-action="resolve" data-id="${escapeHtml(c.id)}">${c.resolved ? "Reopen" : "Resolve"}</button>
+            <button type="button" data-action="delete" data-id="${escapeHtml(c.id)}">Delete</button>
+          </div>
+          <div class="c-reply-form" data-reply-box="${escapeHtml(c.id)}" style="display:none;">
+            <textarea rows="2" placeholder="Write a reply..."></textarea>
+            <div class="c-form-btns">
+              <button type="button" data-action="cancel-reply" data-id="${escapeHtml(c.id)}">Cancel</button>
+              <button type="button" class="primary" data-action="send-reply" data-id="${escapeHtml(c.id)}">Reply</button>
+            </div>
+          </div>
+        </div>`;
+    }).join("");
+  }
+
+  // Click on inline highlight -> activate comment card
+  document.addEventListener("click", (e) => {
+    const mark = e.target.closest("mark.__comment_hl");
+    if (mark) {
+      e.stopPropagation();
+      setActiveComment(mark.dataset.commentId, false, true);
+      return;
+    }
+  });
+
+  // Clicks inside comments sidebar
+  document.getElementById("__comments_sidebar").addEventListener("click", async (e) => {
+    const filterBtn = e.target.closest("#__comments_filters button");
+    if (filterBtn) {
+      currentFilter = filterBtn.dataset.filter;
+      sessionStorage.setItem(FILTER_KEY, currentFilter);
+      renderComments();
+      return;
+    }
+
+    const actionBtn = e.target.closest("button[data-action]");
+    if (actionBtn) {
+      e.stopPropagation();
+      const id = actionBtn.dataset.id;
+      const act = actionBtn.dataset.action;
+      if (act === "reply") {
+        const box = document.querySelector(`.c-reply-form[data-reply-box="${CSS.escape(id)}"]`);
+        if (box) {
+          box.style.display = box.style.display === "none" ? "block" : "none";
+          box.querySelector("textarea").focus();
+        }
+      } else if (act === "cancel-reply") {
+        const box = document.querySelector(`.c-reply-form[data-reply-box="${CSS.escape(id)}"]`);
+        if (box) box.style.display = "none";
+      } else if (act === "send-reply") {
+        const box = document.querySelector(`.c-reply-form[data-reply-box="${CSS.escape(id)}"]`);
+        const text = box.querySelector("textarea").value.trim();
+        if (!text) return;
+        const resp = await fetch(`/__comments/${encodeURIComponent(id)}/reply`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ author: DEFAULT_AUTHOR, content: text }),
+        });
+        if (resp.ok) {
+          COMMENTS = await resp.json();
+          renderComments();
+        }
+      } else if (act === "resolve") {
+        const resp = await fetch(`/__comments/${encodeURIComponent(id)}/resolve`, { method: "POST" });
+        if (resp.ok) {
+          COMMENTS = await resp.json();
+          renderComments();
+        }
+      } else if (act === "delete") {
+        if (!confirm("Delete this comment?")) return;
+        const resp = await fetch(`/__comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (resp.ok) {
+          COMMENTS = await resp.json();
+          renderComments();
+        }
+      }
+      return;
+    }
+
+    const card = e.target.closest(".c-card");
+    if (card && !e.target.closest(".c-reply-form")) {
+      setActiveComment(card.dataset.commentId, true, false);
+    }
+  });
+
+  // New comment composer
+  const newBox = document.getElementById("__new_comment_box");
+  const newQuoteEl = document.getElementById("__new_comment_quote");
+  const newAuthorEl = document.getElementById("__new_comment_author");
+  const newTextEl = document.getElementById("__new_comment_text");
+  const selBtn = document.getElementById("__selection_comment_btn");
+
+  function openNewComment(quote) {
+    pendingQuote = (quote || "").trim();
+    if (pendingQuote) {
+      newQuoteEl.textContent = `“${pendingQuote}”`;
+      newQuoteEl.style.display = "block";
+    } else {
+      newQuoteEl.style.display = "none";
+    }
+    newBox.style.display = "block";
+    newTextEl.value = "";
+    newTextEl.focus();
+    selBtn.style.display = "none";
+  }
+
+  document.getElementById("__new_comment_cancel").addEventListener("click", () => {
+    newBox.style.display = "none";
+    pendingQuote = "";
+  });
+  document.getElementById("__new_comment_submit").addEventListener("click", async () => {
+    const content = newTextEl.value.trim();
+    if (!content || !pendingQuote) return;
+    const author = newAuthorEl.value.trim() || DEFAULT_AUTHOR;
+    const resp = await fetch("/__comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        author,
+        role: author.toLowerCase() === DEFAULT_AUTHOR.toLowerCase() ? "user" : "reviewer",
+        quote: pendingQuote,
+        anchor: pendingQuote,
+        content,
+      }),
+    });
+    if (resp.ok) {
+      COMMENTS = await resp.json();
+      newBox.style.display = "none";
+      pendingQuote = "";
+      if (currentFilter === "resolved") currentFilter = "open";
+      renderComments();
+    }
+  });
+
+  // Floating "+ Comment" button on selecting text in <main>
+  document.addEventListener("mouseup", (e) => {
+    if (e.target.closest("#__comments_sidebar") || e.target.closest("#__history_sidebar") || e.target === selBtn) {
+      return;
+    }
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : "";
+    const main = document.querySelector("main") || document.body;
+    if (text.length >= 2 && sel.rangeCount > 0 && main.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      selBtn.style.left = Math.min(window.innerWidth - 460, Math.max(250, rect.right - 20)) + "px";
+      selBtn.style.top = Math.max(10, rect.top - 36) + "px";
+      selBtn.style.display = "block";
+      selBtn.dataset.quote = text;
+    } else {
+      selBtn.style.display = "none";
+    }
+  });
+
+  selBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  selBtn.addEventListener("click", () => {
+    openNewComment(selBtn.dataset.quote || "");
+  });
+
+  const MATERIALS = __MATERIALS_JSON__;
+  const TAB_KEY = "live_active_tab";
+  const topTabsEl = document.getElementById("__top_tabs");
+  const materialViewerEl = document.getElementById("__material_viewer");
+  const materialFrameEl = document.getElementById("__material_frame");
+
+  function switchTab(tabId) {
+    const mat = MATERIALS.find((m) => m.id === tabId);
+    const activeId = mat ? mat.id : "work";
+    sessionStorage.setItem(TAB_KEY, activeId);
+    document.querySelectorAll("#__top_tabs button.top-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === activeId);
+    });
+    if (mat) {
+      document.body.classList.add("__viewing_material");
+      materialViewerEl.style.display = "block";
+      if (materialFrameEl.getAttribute("src") !== mat.url) {
+        materialFrameEl.setAttribute("src", mat.url);
+      }
+    } else {
+      document.body.classList.remove("__viewing_material");
+      materialViewerEl.style.display = "none";
+    }
+  }
+
+  topTabsEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("button.top-tab");
+    if (btn) switchTab(btn.dataset.tab);
+  });
+
+  switchTab(sessionStorage.getItem(TAB_KEY) || "work");
+
+  const ZOOM_KEY = "live_doc_zoom";
+  const zoomControlsEl = document.getElementById("__zoom_controls");
+  const zoomLabelEl = document.getElementById("__zoom_label");
+  const docMainEl = document.querySelector("main") || document.body;
+  let currentZoom = parseInt(sessionStorage.getItem(ZOOM_KEY) || "100", 10);
+  if (Number.isNaN(currentZoom) || currentZoom < 60 || currentZoom > 160) currentZoom = 100;
+
+  function applyZoom(pct) {
+    currentZoom = Math.min(160, Math.max(60, pct));
+    sessionStorage.setItem(ZOOM_KEY, String(currentZoom));
+    docMainEl.style.zoom = (currentZoom / 100).toFixed(2);
+    zoomLabelEl.textContent = currentZoom + "%";
+  }
+
+  zoomControlsEl.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-zoom]");
+    if (!btn) return;
+    const action = btn.dataset.zoom;
+    if (action === "in") applyZoom(currentZoom + 10);
+    else if (action === "out") applyZoom(currentZoom - 10);
+    else if (action === "reset") applyZoom(100);
+  });
+
+  applyZoom(currentZoom);
+
+  renderComments();
+
+  const wcHudEl = document.getElementById("__wc_hud");
+
+  function countWords(text) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) return 0;
+    const matches = trimmed.match(/\S+/g);
+    return matches ? matches.length : 0;
+  }
+
+  function extractLiveText(el, excludeSelector) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    if (excludeSelector && excludeSelector.trim()) {
+      clone.querySelectorAll(excludeSelector).forEach((node) => node.remove());
+    }
+    return clone.innerText || clone.textContent || "";
+  }
+
+  function getSectionLimitInfo(el) {
+    const max = parseInt(el.dataset.wordMax || el.dataset.wordLimit || "0", 10);
+    const min = parseInt(el.dataset.wordMin || "0", 10);
+    const label = (el.dataset.limitLabel || "Section").trim();
+    const excludeSel = el.dataset.limitExclude || "";
+    const n = countWords(extractLiveText(el, excludeSel));
+    let status = "ok";
+    if (max > 0 && n > max) status = "over";
+    else if (min > 0 && n < min) status = "under";
+    return { n, min, max, label, status };
+  }
+
+  function renderSectionWordLimits() {
+    const mainStyle = getComputedStyle(docMainEl);
+    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 12;
+
+    docMainEl.querySelectorAll("[data-word-max], [data-word-limit]").forEach((el) => {
+      el.querySelectorAll(":scope > .__section_wc_bracket, :scope > .__section_wc_badge").forEach((b) => b.remove());
+      const info = getSectionLimitInfo(el);
+      if (!info.max) return;
+
+      const excludeSel = (el.dataset.limitExclude || "").trim();
+      const countedChildren = Array.from(el.children).filter((ch) => {
+        if (ch.classList.contains("__section_wc_bracket") || ch.classList.contains("__section_wc_badge")) return false;
+        if (excludeSel && ch.matches(excludeSel)) return false;
+        return true;
+      });
+
+      let topPx = 0;
+      let heightPx = el.offsetHeight;
+      if (countedChildren.length) {
+        const first = countedChildren[0];
+        const last = countedChildren[countedChildren.length - 1];
+        topPx = first.offsetTop;
+        heightPx = (last.offsetTop + last.offsetHeight) - first.offsetTop;
+      }
+
+      const isOver = info.status === "over";
+      const bracket = document.createElement("div");
+      bracket.className = "__section_wc_bracket" + (isOver ? " over" : "");
+      bracket.style.top = `${topPx}px`;
+      bracket.style.height = `${Math.max(20, heightPx)}px`;
+      bracket.style.left = `calc(100% + ${outsideRight}px)`;
+
+      const badge = document.createElement("span");
+      badge.className = "__section_wc_badge" + (isOver ? " over" : "");
+      badge.textContent = `${info.n} / ${info.max}`;
+      const rangeText = info.min > 0 ? `${info.min}–${info.max}` : `max ${info.max}`;
+      badge.title = `${info.label}: ${info.n} words (limit: ${rangeText})`;
+
+      bracket.appendChild(badge);
+      el.appendChild(bracket);
+    });
+  }
+
+  function countRangeWords(range) {
+    const frag = range.cloneContents();
+    const wrap = document.createElement("div");
+    wrap.appendChild(frag);
+    wrap.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    return countWords(wrap.innerText || wrap.textContent || "");
+  }
+
+  function updateSelectionWordCount() {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const ancestor = range.commonAncestorContainer;
+      const ancestorEl = ancestor.nodeType === 1 ? ancestor : ancestor.parentElement;
+      if (ancestorEl && docMainEl.contains(ancestorEl)) {
+        const selWords = countRangeWords(range);
+        if (selWords > 0) {
+          wcHudEl.classList.add("has-selection");
+          const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+          const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+          const secStart = startEl ? startEl.closest("[data-word-max], [data-word-limit]") : null;
+          const secEnd = endEl ? endEl.closest("[data-word-max], [data-word-limit]") : null;
+          const sec = (secStart && secStart === secEnd) ? secStart : ancestorEl.closest("[data-word-max], [data-word-limit]");
+          if (sec) {
+            const info = getSectionLimitInfo(sec);
+            const cls = info.status === "over" ? "wc-over" : (info.status === "under" ? "wc-under" : "wc-ok");
+            wcHudEl.innerHTML = `Selected: <strong>${selWords}</strong> ${selWords === 1 ? "word" : "words"} &middot; ${escapeHtml(info.label)}: <span class="${cls}">${info.n} / ${info.max}</span>`;
+          } else {
+            wcHudEl.innerHTML = `Selected: <strong>${selWords}</strong> ${selWords === 1 ? "word" : "words"}`;
+          }
+          return;
+        }
+      }
+    }
+    wcHudEl.classList.remove("has-selection");
+    const totalWords = countWords(extractLiveText(docMainEl, ""));
+    wcHudEl.innerHTML = `Document: <strong>${totalWords}</strong> words`;
+  }
+
+  document.addEventListener("selectionchange", updateSelectionWordCount);
+  document.addEventListener("mouseup", updateSelectionWordCount);
+  window.addEventListener("resize", renderSectionWordLimits);
+
+  renderSectionWordLimits();
+  updateSelectionWordCount();
+})();
+</script>
+"""
+
+
+def tokenize_html(fragment: str):
+    return re.findall(r"<[^>]+>|[A-Za-z0-9'’\-]+|\s+|[^\sA-Za-z0-9<]+", fragment)
+
+
+def wrap_contiguous(tokens, tag_name, cls):
+    out = []
+    buf = []
+
+    def flush():
+        if not buf:
+            return
+        chunk = "".join(buf)
+        if chunk.strip():
+            out.append(f'<{tag_name} class="{cls}">{chunk}</{tag_name}>')
+        else:
+            out.append(chunk)
+        buf.clear()
+
+    for tok in tokens:
+        if tok.startswith("<") and tok.endswith(">"):
+            flush()
+            if tag_name == "ins":
+                out.append(tok)
+        else:
+            buf.append(tok)
+    flush()
+    return "".join(out)
+
+
+def build_diff_html(prev_html: str, curr_html: str):
+    m_prev = re.search(r"(<main[^>]*>)(.*?)(</main>)", prev_html, re.S)
+    m_curr = re.search(r"(<main[^>]*>)(.*?)(</main>)", curr_html, re.S)
+    if not m_prev or not m_curr:
+        return curr_html, "Updated"
+
+    old_toks = tokenize_html(m_prev.group(2))
+    new_toks = tokenize_html(m_curr.group(2))
+    sm = difflib.SequenceMatcher(None, old_toks, new_toks, autojunk=False)
+    pieces = []
+    preview_words = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            pieces.append("".join(new_toks[j1:j2]))
+        elif op == "insert":
+            chunk = new_toks[j1:j2]
+            pieces.append(wrap_contiguous(chunk, "ins", "__diff_add"))
+            if len(preview_words) < 6:
+                preview_words.extend(t for t in chunk if not t.startswith("<") and t.strip())
+        elif op == "delete":
+            chunk = old_toks[i1:i2]
+            pieces.append(wrap_contiguous(chunk, "del", "__diff_del"))
+            if len(preview_words) < 6:
+                preview_words.extend(t for t in chunk if not t.startswith("<") and t.strip())
+        elif op == "replace":
+            pieces.append(wrap_contiguous(old_toks[i1:i2], "del", "__diff_del"))
+            chunk = new_toks[j1:j2]
+            pieces.append(wrap_contiguous(chunk, "ins", "__diff_add"))
+            if len(preview_words) < 6:
+                preview_words.extend(t for t in chunk if not t.startswith("<") and t.strip())
+
+    summary = " ".join(preview_words[:6]).strip()
+    if len(summary) > 34:
+        summary = summary[:31] + "…"
+    diff_main = m_curr.group(1) + "".join(pieces) + m_curr.group(3)
+    return curr_html[: m_curr.start()] + diff_main + curr_html[m_curr.end() :], (summary or "Updated")
+
+
+def materials_signature():
+    mat_dir = TARGET_DIR / "materials"
+    if not mat_dir.is_dir():
+        return ""
+    parts = []
+    for p in sorted(mat_dir.iterdir()):
+        if p.is_file():
+            try:
+                parts.append(f"{p.name}:{p.stat().st_mtime_ns}")
+            except OSError:
+                pass
+    return "|".join(parts)
+
+
+def make_version_locked():
+    return f"{BOOT_ID}-{STATE['html_mtime']}-{STATE['comments_mtime']}-{STATE['materials_sig']}"
+
+
+def save_comments_locked():
+    COMMENTS_FILE.write_text(
+        json.dumps(STATE["comments"], indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    STATE["comments_mtime"] = COMMENTS_FILE.stat().st_mtime_ns
+    STATE["version"] = make_version_locked()
+    COND.notify_all()
+
+
+def refresh_state():
+    html_mtime = TARGET_FILE.stat().st_mtime_ns if TARGET_FILE.exists() else 0
+    comments_mtime = COMMENTS_FILE.stat().st_mtime_ns if COMMENTS_FILE.exists() else 0
+    mat_sig = materials_signature()
+
+    with LOCK:
+        changed = False
+        if html_mtime and STATE["html_mtime"] != html_mtime:
+            new_html = TARGET_FILE.read_text(encoding="utf-8")
+            hist = STATE["history"]
+            if not hist:
+                hist.append({
+                    "id": 0,
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "html": new_html,
+                    "diff_html": new_html,
+                    "summary": "Initial snapshot",
+                })
+            elif new_html != hist[-1]["html"]:
+                diff_html, summary = build_diff_html(hist[-1]["html"], new_html)
+                hist.append({
+                    "id": len(hist),
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "html": new_html,
+                    "diff_html": diff_html,
+                    "summary": summary,
+                })
+                changed = True
+            STATE["html_mtime"] = html_mtime
+
+        if STATE["comments_mtime"] != comments_mtime:
+            if COMMENTS_FILE.exists():
+                try:
+                    STATE["comments"] = json.loads(COMMENTS_FILE.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+            else:
+                STATE["comments"] = []
+            if STATE["comments_mtime"] is not None:
+                changed = True
+            STATE["comments_mtime"] = comments_mtime
+
+        if STATE["materials_sig"] != mat_sig:
+            if STATE["materials_sig"] is not None:
+                changed = True
+            STATE["materials_sig"] = mat_sig
+
+        new_ver = make_version_locked()
+        if STATE["version"] != new_ver:
+            STATE["version"] = new_ver
+            if changed:
+                COND.notify_all()
+        return changed
+
+
+def watcher():
+    warned_mtime = None
+    while not RESTART_EVENT.is_set():
+        try:
+            refresh_state()
+            if SCRIPT_PATH.exists():
+                cur_mtime = SCRIPT_PATH.stat().st_mtime_ns
+                if cur_mtime != SCRIPT_MTIME:
+                    try:
+                        compile(SCRIPT_PATH.read_text(encoding="utf-8"), str(SCRIPT_PATH), "exec")
+                    except SyntaxError as exc:
+                        if warned_mtime != cur_mtime:
+                            print(f"SyntaxError in {SCRIPT_PATH.name} ({exc}); waiting to restart...", flush=True)
+                            warned_mtime = cur_mtime
+                    else:
+                        print(f"Code change detected in {SCRIPT_PATH.name} — restarting...", flush=True)
+                        RESTART_EVENT.set()
+                        with LOCK:
+                            COND.notify_all()
+                        if HTTPD is not None:
+                            HTTPD.shutdown()
+                        return
+        except Exception:
+            pass
+        time.sleep(0.15)
+
+
+def load_materials():
+    mat_dir = TARGET_DIR / "materials"
+    if not mat_dir.is_dir():
+        return []
+    mat_resolved = mat_dir.resolve()
+    allowed = {".pdf", ".html", ".htm", ".md", ".txt"}
+    tabs_file = mat_dir / "tabs.json"
+    entries = []
+    if tabs_file.is_file():
+        try:
+            raw_tabs = json.loads(tabs_file.read_text(encoding="utf-8"))
+            if isinstance(raw_tabs, list):
+                for item in raw_tabs:
+                    if not isinstance(item, dict):
+                        continue
+                    fname = str(item.get("file") or "").strip()
+                    if not fname:
+                        continue
+                    cand = (mat_resolved / fname).resolve()
+                    if cand.is_relative_to(mat_resolved) and cand.is_file() and cand.suffix.lower() in allowed:
+                        tid = str(item.get("id") or re.sub(r"[^a-z0-9]+", "-", cand.stem.lower()).strip("-"))
+                        title = str(item.get("title") or cand.stem).strip()
+                        entries.append({
+                            "id": tid,
+                            "title": title,
+                            "file": fname,
+                            "url": f"/materials/{urllib.parse.quote(fname)}",
+                            "kind": "pdf" if cand.suffix.lower() == ".pdf" else "html",
+                        })
+        except Exception:
+            entries = []
+    if not entries:
+        for cand in sorted(mat_dir.iterdir()):
+            if cand.is_file() and cand.suffix.lower() in allowed:
+                stem = re.sub(r"^\d+[-_ ]*", "", cand.stem)
+                title = stem.replace("-", " ").replace("_", " ").strip().title() or cand.name
+                tid = re.sub(r"[^a-z0-9]+", "-", cand.stem.lower()).strip("-") or cand.name
+                entries.append({
+                    "id": tid,
+                    "title": title,
+                    "file": cand.name,
+                    "url": f"/materials/{urllib.parse.quote(cand.name)}",
+                    "kind": "pdf" if cand.suffix.lower() == ".pdf" else "html",
+                })
+    return entries
+
+
+def render_page(rev_param: str):
+    with LOCK:
+        hist = list(STATE["history"])
+        comments = list(STATE["comments"])
+        version = STATE["version"] or "0-0"
+    if not hist:
+        return "<html><body><p>Target HTML file not found.</p></body></html>"
+
+    latest_id = hist[-1]["id"]
+    if rev_param == "clean":
+        active_key = "clean"
+        html_out = hist[-1]["html"]
+    elif rev_param is not None and rev_param.isdigit():
+        rid = int(rev_param)
+        entry = next((h for h in hist if h["id"] == rid), hist[-1])
+        active_key = str(entry["id"])
+        html_out = entry["diff_html"]
+    else:
+        active_key = str(latest_id)
+        html_out = hist[-1]["diff_html"]
+
+    items = []
+    clean_cls = "hist-item active" if active_key == "clean" else "hist-item"
+    items.append(
+        f'<a class="{clean_cls}" href="/?rev=clean"><strong>Clean View</strong>'
+        f'<span class="hist-meta">No diff highlights</span></a>'
+    )
+    for h in reversed(hist):
+        cls = "hist-item active" if active_key == str(h["id"]) else "hist-item"
+        label = f"Edit #{h['id']}" if h["id"] > 0 else "Baseline"
+        href = "/" if h["id"] == latest_id else f"/?rev={h['id']}"
+        items.append(
+            f'<a class="{cls}" href="{href}"><strong>{label}</strong>'
+            f'<span class="hist-meta">{h["time"]} — {h["summary"]}</span></a>'
+        )
+
+    materials = load_materials()
+    tab_buttons = [
+        f'<button type="button" class="top-tab" data-tab="{html.escape(m["id"], quote=True)}">{html.escape(m["title"])}</button>'
+        for m in materials
+    ]
+    materials_json = json.dumps(materials, ensure_ascii=False).replace("</", "<\\/")
+    comments_json = json.dumps(comments, ensure_ascii=False).replace("</", "<\\/")
+    injected = (
+        UI_INJECT_TEMPLATE
+        .replace("__TOP_TAB_BUTTONS__", "\n  ".join(tab_buttons))
+        .replace("__MATERIALS_JSON__", materials_json)
+        .replace("__SIDEBAR_ITEMS__", "\n  ".join(items))
+        .replace("__PAGE_VERSION__", version)
+        .replace("__COMMENTS_JSON__", comments_json)
+        .replace("__DEFAULT_AUTHOR__", html.escape(DEFAULT_AUTHOR, quote=True))
+        .replace("__DEFAULT_AUTHOR_JSON__", json.dumps(DEFAULT_AUTHOR, ensure_ascii=False))
+    )
+    if "</body>" in html_out:
+        return html_out.replace("</body>", injected + "</body>", 1)
+    return html_out + injected
+
+
+class LiveHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        refresh_state()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/__events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            with LOCK:
+                seen = STATE["version"]
+            try:
+                self.wfile.write(f"retry: 400\n\ndata: {seen}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                while not RESTART_EVENT.is_set():
+                    with LOCK:
+                        COND.wait_for(lambda: STATE["version"] != seen or RESTART_EVENT.is_set(), timeout=15)
+                        if RESTART_EVENT.is_set():
+                            break
+                        if STATE["version"] != seen:
+                            seen = STATE["version"]
+                            self.wfile.write(f"data: {seen}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                        else:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return
+
+        if path == "/__comments":
+            with LOCK:
+                self.send_json(STATE["comments"])
+            return
+
+        if path in ("/", "/index.html", f"/{TARGET_FILE.name}"):
+            qs = urllib.parse.parse_qs(parsed.query)
+            rev = qs.get("rev", [None])[0]
+            data = render_page(rev).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        rel = urllib.parse.unquote(path.lstrip("/"))
+        if rel:
+            base_resolved = TARGET_DIR.resolve()
+            candidate = (base_resolved / rel).resolve()
+            if rel.startswith("materials/"):
+                mat_resolved = (TARGET_DIR / "materials").resolve()
+                mat_exts = {".pdf", ".html", ".htm", ".txt", ".md"}
+                if (
+                    candidate.is_relative_to(mat_resolved)
+                    and candidate.is_file()
+                    and candidate.suffix.lower() in mat_exts
+                ):
+                    ctype = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+                    if candidate.suffix.lower() in (".md", ".txt"):
+                        ctype = "text/plain; charset=utf-8"
+                    elif candidate.suffix.lower() in (".html", ".htm"):
+                        ctype = "text/html; charset=utf-8"
+                    data = candidate.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    if candidate.suffix.lower() == ".pdf":
+                        self.send_header("Content-Disposition", f'inline; filename="{candidate.name}"')
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+
+            allowed_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js"}
+            if (
+                candidate.is_relative_to(base_resolved)
+                and candidate.is_file()
+                and candidate.suffix.lower() in allowed_exts
+            ):
+                ctype = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+                data = candidate.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+        self.send_error(404)
+
+    def do_POST(self):
+        refresh_state()
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/__comments":
+            body = self.read_json_body()
+            content = (body.get("content") or "").strip()
+            if not content:
+                self.send_json({"error": "content required"}, status=400)
+                return
+            quote = (body.get("quote") or "").strip()
+            anchor = (body.get("anchor") if body.get("anchor") is not None else quote).strip()
+            new_comment = {
+                "id": f"c-{uuid.uuid4().hex[:8]}",
+                "author": (body.get("author") or DEFAULT_AUTHOR).strip(),
+                "role": (body.get("role") or "user").strip(),
+                "createdTime": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "quote": quote,
+                "anchor": anchor,
+                "note": (body.get("note") or "").strip(),
+                "content": content,
+                "resolved": False,
+                "replies": [],
+            }
+            with LOCK:
+                STATE["comments"].append(new_comment)
+                save_comments_locked()
+                comments = list(STATE["comments"])
+            self.send_json(comments, status=201)
+            return
+
+        m_reply = re.match(r"^/__comments/([^/]+)/reply$", path)
+        if m_reply:
+            cid = urllib.parse.unquote(m_reply.group(1))
+            body = self.read_json_body()
+            content = (body.get("content") or "").strip()
+            if not content:
+                self.send_json({"error": "content required"}, status=400)
+                return
+            with LOCK:
+                target = next((c for c in STATE["comments"] if c.get("id") == cid), None)
+                if not target:
+                    self.send_json({"error": "not found"}, status=404)
+                    return
+                target.setdefault("replies", []).append({
+                    "id": f"r-{uuid.uuid4().hex[:8]}",
+                    "author": (body.get("author") or DEFAULT_AUTHOR).strip(),
+                    "createdTime": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "content": content,
+                })
+                save_comments_locked()
+                comments = list(STATE["comments"])
+            self.send_json(comments)
+            return
+
+        m_res = re.match(r"^/__comments/([^/]+)/resolve$", path)
+        if m_res:
+            cid = urllib.parse.unquote(m_res.group(1))
+            with LOCK:
+                target = next((c for c in STATE["comments"] if c.get("id") == cid), None)
+                if not target:
+                    self.send_json({"error": "not found"}, status=404)
+                    return
+                target["resolved"] = not bool(target.get("resolved"))
+                save_comments_locked()
+                comments = list(STATE["comments"])
+            self.send_json(comments)
+            return
+
+        self.send_error(404)
+
+    def do_DELETE(self):
+        refresh_state()
+        parsed = urllib.parse.urlparse(self.path)
+        m_del = re.match(r"^/__comments/([^/]+)$", parsed.path)
+        if m_del:
+            cid = urllib.parse.unquote(m_del.group(1))
+            with LOCK:
+                before = len(STATE["comments"])
+                STATE["comments"] = [c for c in STATE["comments"] if c.get("id") != cid]
+                if len(STATE["comments"]) == before:
+                    self.send_json({"error": "not found"}, status=404)
+                    return
+                save_comments_locked()
+                comments = list(STATE["comments"])
+            self.send_json(comments)
+            return
+
+        self.send_error(404)
+
+    def log_message(self, format, *args):
+        pass
+
+
+class ReusableTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def resolve_target(project_arg: str):
+    p = Path(project_arg).expanduser().resolve()
+    if p.is_file():
+        return p.parent, p
+    # Directory: prefer index.html, otherwise first .html file
+    idx = p / "index.html"
+    if idx.exists():
+        return p, idx
+    htmls = sorted(p.glob("*.html"))
+    if htmls:
+        return p, htmls[0]
+    return p, idx
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Live-reload HTML editor preview with diff history and comments.")
+    parser.add_argument(
+        "target",
+        nargs="?",
+        default=str(BASE_DIR / "example"),
+        help="Directory containing index.html (or path to an HTML file).",
+    )
+    parser.add_argument("--port", type=int, default=PORT, help="Port to bind (default: 8765 or $PORT).")
+    parser.add_argument("--author", default=DEFAULT_AUTHOR, help="Default author name for new comments/replies.")
+    args = parser.parse_args()
+
+    TARGET_DIR, TARGET_FILE = resolve_target(args.target)
+    COMMENTS_FILE = TARGET_DIR / "comments.json"
+    PORT = args.port
+    DEFAULT_AUTHOR = args.author
+
+    refresh_state()
+    threading.Thread(target=watcher, daemon=True).start()
+    with ReusableTCPServer(("127.0.0.1", PORT), LiveHandler) as httpd:
+        HTTPD = httpd
+        print(
+            f"Serving {TARGET_FILE} (+ {COMMENTS_FILE.name}) with SSE + history + comments at http://127.0.0.1:{PORT}/",
+            flush=True,
+        )
+        httpd.serve_forever()
+    if RESTART_EVENT.is_set():
+        os.execv(sys.executable, [sys.executable, *sys.argv])

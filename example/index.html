@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sample Document — live-doc-server</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 2rem 1rem 4rem;
+      background: #f3f4f6;
+      color: #111827;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 13pt;
+      line-height: 1.55;
+    }
+    main.document {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 3rem 3.5rem;
+      border: 1px solid #d1d5db;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      text-align: center;
+      font-size: 16pt;
+      margin: 0 0 1.5rem;
+    }
+    h2 {
+      font-size: 13pt;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin: 1.75rem 0 0.75rem;
+    }
+    p {
+      margin: 0 0 1rem;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      main.document { max-width: none; border: none; box-shadow: none; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main class="document">
+    <h1>Field Notes on Small-Batch Coffee Roasting</h1>
+
+    <section data-limit-label="Executive Summary" data-word-min="40" data-word-max="80" data-limit-exclude="h2">
+      <h2>Executive Summary</h2>
+      <p>Roasting coffee in small batches rewards patience and repeatable measurement. By logging bean temperature, airflow, and first-crack timing every thirty seconds, a small roaster can produce consistent sweetness without scorching delicate floral aromatics.</p>
+      <p>This short guide outlines our baseline roast curve for washed high-altitude beans and explains how minor adjustments to charge temperature shape body and acidity in the cup.</p>
+    </section>
+
+    <section>
+      <h2>Process Overview</h2>
+      <p>Begin by preheating the drum to a stable charge temperature before dropping green coffee into the chamber. Watch the turning point closely; a smooth climb through the drying phase prevents grassy undertones later in development.</p>
+      <p>Once first crack begins, reduce heat gradually so the roast glides into cooling rather than stalling or racing into bitterness. Cool the beans rapidly on a perforated tray to lock in aromatics.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Defensive ignores — NEVER commit private drafts, course materials, or copyrighted files
+*.pdf
+*.docx
+*.doc
+*.pptx
+*.ppt
+*.xlsx
+*.xls
+*.zip
+*.tar.gz
+*.lcpdf
+*.epub
+*.rtf
+
+# Block any stray comments or materials outside ./example/
+comments.json
+!example/comments.json
+materials/
+!example/materials/
+!example/materials/**
+
+# Secrets, logs, and Python caches
+.env
+.env.*
+*.log
+__pycache__/
+*.py[cod]
+.DS_Store
