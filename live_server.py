@@ -1904,7 +1904,10 @@ UI_INJECT_TEMPLATE = r"""
 
   document.querySelectorAll("#__history_sidebar a.hist-item").forEach((link) => {
     link.addEventListener("click", () => {
-      if (!link.getAttribute("href").includes("rev=clean")) {
+      const href = link.getAttribute("href") || "";
+      if (href.includes("rev=clean") || href === "/?rev=0") {
+        sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
+      } else {
         sessionStorage.setItem(JUMP_DIFF_KEY, "1");
       }
     });
