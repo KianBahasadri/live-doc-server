@@ -8,7 +8,6 @@ Usage:
 
 import argparse
 import difflib
-import hashlib
 import html
 import http.server
 import json
@@ -34,7 +33,7 @@ BOOT_ID = uuid.uuid4().hex[:8]
 TARGET_DIR = BASE_DIR / "example"
 TARGET_FILE = TARGET_DIR / "index.html"
 COMMENTS_FILE = TARGET_DIR / "comments.json"
-HISTORY_FILE = None
+GIT_ENABLED = False
 PORT = int(os.environ.get("PORT", "8765"))
 DEFAULT_AUTHOR = os.environ.get("LIVE_DOC_AUTHOR", "Author")
 
@@ -47,8 +46,10 @@ STATE = {
     "html_mtime": None,
     "comments_mtime": None,
     "materials_sig": None,
-    # Each entry: {"id": int, "time": str, "html": str, "diff_html": str, "summary": str}
+    "git_head": None,
+    # Each entry: {"id": str, "hash": str, "short": str, "is_root": bool, "time": str, "html": str, "diff_html": str, "summary": str}
     "history": [],
+    "commit_cache": {},
     "comments": [],
 }
 
@@ -363,6 +364,11 @@ UI_INJECT_TEMPLATE = r"""
     display: block;
     font-size: 11px;
     opacity: 0.75;
+  }
+  #__history_sidebar .hist-hash {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
   }
   #__diff_nav {
     display: none;
@@ -1905,7 +1911,7 @@ UI_INJECT_TEMPLATE = r"""
   document.querySelectorAll("#__history_sidebar a.hist-item").forEach((link) => {
     link.addEventListener("click", () => {
       const href = link.getAttribute("href") || "";
-      if (href.includes("rev=clean") || href === "/?rev=0") {
+      if (href.includes("rev=clean") || link.dataset.isRoot === "1") {
         sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
       } else {
         sessionStorage.setItem(JUMP_DIFF_KEY, "1");
@@ -2025,67 +2031,121 @@ def materials_signature():
 
 
 def make_version_locked():
-    return f"{BOOT_ID}-{STATE['html_mtime']}-{STATE['comments_mtime']}-{STATE['materials_sig']}"
+    return f"{BOOT_ID}-{STATE['html_mtime']}-{STATE['comments_mtime']}-{STATE['materials_sig']}-{STATE['git_head']}"
 
 
-def get_history_file(target_file: Path) -> Path:
-    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
-    data_root = Path(xdg_data).expanduser() if xdg_data else (Path.home() / ".local" / "share")
-    resolved = str(target_file.resolve())
-    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", target_file.parent.name or "doc").strip("-") or "doc"
-    digest = hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
-    return data_root / "live-doc-server" / "history" / f"{slug}-{digest}.json"
+def run_git(*git_args, check=False):
+    return subprocess.run(
+        ["git", "-C", str(TARGET_DIR), *git_args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=check,
+    )
 
 
-def load_history_locked():
-    if HISTORY_FILE is None or not HISTORY_FILE.is_file():
+def ensure_git_repo():
+    global GIT_ENABLED
+    if not shutil.which("git"):
+        GIT_ENABLED = False
         return
+    if (TARGET_DIR / ".git").exists():
+        GIT_ENABLED = True
+        return
+    # Avoid creating a nested .git inside the live-doc-server repository itself (e.g., ./example)
     try:
-        raw = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-        if not isinstance(raw, list):
+        if TARGET_DIR.resolve().is_relative_to(BASE_DIR.resolve()):
+            GIT_ENABLED = False
             return
-        loaded = []
-        for idx, item in enumerate(raw):
-            if not isinstance(item, dict) or not isinstance(item.get("html"), str):
+    except Exception:
+        pass
+    TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    res = run_git("init")
+    GIT_ENABLED = (res.returncode == 0)
+
+
+def format_commit_time(unix_ts: int) -> str:
+    dt = datetime.fromtimestamp(unix_ts)
+    t_str = dt.strftime("%I:%M %p").lstrip("0")
+    if dt.date() == datetime.now().date():
+        return t_str
+    return f"{dt.strftime('%b %d')}, {t_str}"
+
+
+def git_head_hash() -> str:
+    if not GIT_ENABLED:
+        return ""
+    res = run_git("rev-parse", "HEAD")
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def commit_target_locked(summary: str) -> bool:
+    if not GIT_ENABLED or not TARGET_FILE.exists():
+        return False
+    fname = TARGET_FILE.name
+    run_git("add", "--", fname)
+    st = run_git("status", "--porcelain", "--", fname)
+    if not st.stdout.strip():
+        return False
+    cfg_args = []
+    if run_git("config", "user.name").returncode != 0:
+        cfg_args.extend(["-c", f"user.name={DEFAULT_AUTHOR}"])
+    if run_git("config", "user.email").returncode != 0:
+        cfg_args.extend(["-c", "user.email=live-doc-server@localhost"])
+    msg = (summary or "Updated").replace("\n", " ").strip()
+    res = run_git(*cfg_args, "commit", "-m", msg, "--", fname)
+    return res.returncode == 0
+
+
+def load_git_history_locked():
+    if not GIT_ENABLED:
+        return
+    fname = TARGET_FILE.name
+    res = run_git("log", "--reverse", "--format=%H%x1f%h%x1f%at%x1f%s", "--", fname)
+    if res.returncode != 0:
+        STATE["history"] = []
+        STATE["git_head"] = ""
+        return
+    cache = STATE["commit_cache"]
+    loaded = []
+    for idx, line in enumerate(res.stdout.splitlines()):
+        if not line.strip():
+            continue
+        parts = line.split("\x1f", 3)
+        if len(parts) != 4:
+            continue
+        full_hash, short_hash, ts_str, subject = parts
+        prev_hash = loaded[-1]["hash"] if loaded else ""
+        cache_key = f"{full_hash}:{prev_hash}"
+        if cache_key in cache:
+            entry = cache[cache_key]
+        else:
+            show = run_git("show", f"{full_hash}:{fname}")
+            if show.returncode != 0:
                 continue
-            doc_html = item["html"]
+            doc_html = show.stdout
             if idx == 0:
                 diff_html = doc_html
-                summary = item.get("summary") or "Initial snapshot"
             else:
-                diff_html, computed_summary = build_diff_html(loaded[-1]["html"], doc_html)
-                summary = item.get("summary") or computed_summary
-            loaded.append({
-                "id": idx,
-                "time": str(item.get("time") or ""),
+                diff_html, _ = build_diff_html(loaded[-1]["html"], doc_html)
+            try:
+                time_label = format_commit_time(int(ts_str))
+            except ValueError:
+                time_label = ""
+            entry = {
+                "id": short_hash,
+                "hash": full_hash,
+                "short": short_hash,
+                "is_root": (idx == 0),
+                "time": time_label,
                 "html": doc_html,
                 "diff_html": diff_html,
-                "summary": summary,
-            })
-        STATE["history"] = loaded
-    except Exception:
-        pass
-
-
-def save_history_locked():
-    if HISTORY_FILE is None:
-        return
-    try:
-        HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-        payload = [
-            {
-                "id": e["id"],
-                "time": e["time"],
-                "html": e["html"],
-                "summary": e["summary"],
+                "summary": subject or ("Initial snapshot" if idx == 0 else "Updated"),
             }
-            for e in STATE["history"]
-        ]
-        tmp_path = HISTORY_FILE.with_suffix(".json.tmp")
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp_path, HISTORY_FILE)
-    except Exception:
-        pass
+            cache[cache_key] = entry
+        loaded.append(entry)
+    STATE["history"] = loaded
+    STATE["git_head"] = loaded[-1]["hash"] if loaded else ""
 
 
 def save_comments_locked():
@@ -2102,32 +2162,53 @@ def refresh_state():
     html_mtime = TARGET_FILE.stat().st_mtime_ns if TARGET_FILE.exists() else 0
     comments_mtime = COMMENTS_FILE.stat().st_mtime_ns if COMMENTS_FILE.exists() else 0
     mat_sig = materials_signature()
+    cur_head = git_head_hash() if GIT_ENABLED else ""
 
     with LOCK:
         changed = False
+        if GIT_ENABLED and cur_head != (STATE["git_head"] or ""):
+            load_git_history_locked()
+            changed = True
+
         if html_mtime and STATE["html_mtime"] != html_mtime:
             new_html = TARGET_FILE.read_text(encoding="utf-8")
             hist = STATE["history"]
-            if not hist:
-                hist.append({
-                    "id": 0,
-                    "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
-                    "html": new_html,
-                    "diff_html": new_html,
-                    "summary": "Initial snapshot",
-                })
-                save_history_locked()
-            elif new_html != hist[-1]["html"]:
-                diff_html, summary = build_diff_html(hist[-1]["html"], new_html)
-                hist.append({
-                    "id": len(hist),
-                    "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
-                    "html": new_html,
-                    "diff_html": diff_html,
-                    "summary": summary,
-                })
-                save_history_locked()
-                changed = True
+            if GIT_ENABLED:
+                if not hist:
+                    if commit_target_locked("Initial snapshot"):
+                        load_git_history_locked()
+                        changed = True
+                elif new_html != hist[-1]["html"]:
+                    _, summary = build_diff_html(hist[-1]["html"], new_html)
+                    if commit_target_locked(summary):
+                        load_git_history_locked()
+                        changed = True
+            else:
+                if not hist:
+                    hist.append({
+                        "id": "0",
+                        "hash": "0",
+                        "short": "Baseline",
+                        "is_root": True,
+                        "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
+                        "html": new_html,
+                        "diff_html": new_html,
+                        "summary": "Initial snapshot",
+                    })
+                elif new_html != hist[-1]["html"]:
+                    diff_html, summary = build_diff_html(hist[-1]["html"], new_html)
+                    eid = str(len(hist))
+                    hist.append({
+                        "id": eid,
+                        "hash": eid,
+                        "short": f"Edit #{eid}",
+                        "is_root": False,
+                        "time": datetime.now().strftime("%I:%M %p").lstrip("0"),
+                        "html": new_html,
+                        "diff_html": diff_html,
+                        "summary": summary,
+                    })
+                    changed = True
             STATE["html_mtime"] = html_mtime
 
         if STATE["comments_mtime"] != comments_mtime:
@@ -2241,13 +2322,16 @@ def render_page(rev_param: str):
     if rev_param == "clean":
         active_key = "clean"
         html_out = hist[-1]["html"]
-    elif rev_param is not None and rev_param.isdigit():
-        rid = int(rev_param)
-        entry = next((h for h in hist if h["id"] == rid), hist[-1])
-        active_key = str(entry["id"])
+    elif rev_param:
+        rv = rev_param.strip().lower()
+        entry = next(
+            (h for h in hist if h["id"].lower() == rv or h["hash"].lower().startswith(rv)),
+            hist[-1],
+        )
+        active_key = entry["id"]
         html_out = entry["diff_html"]
     else:
-        active_key = str(latest_id)
+        active_key = latest_id
         html_out = hist[-1]["diff_html"]
 
     items = []
@@ -2257,12 +2341,13 @@ def render_page(rev_param: str):
         f'<span class="hist-meta">No diff highlights</span></a>'
     )
     for h in reversed(hist):
-        cls = "hist-item active" if active_key == str(h["id"]) else "hist-item"
-        label = f"Edit #{h['id']}" if h["id"] > 0 else "Baseline"
-        href = "/" if h["id"] == latest_id else f"/?rev={h['id']}"
+        cls = "hist-item active" if active_key == h["id"] else "hist-item"
+        label = html.escape(h["short"])
+        href = "/" if h["id"] == latest_id else f"/?rev={urllib.parse.quote(h['id'])}"
+        root_attr = ' data-is-root="1"' if h.get("is_root") else ""
         items.append(
-            f'<a class="{cls}" href="{href}"><strong>{label}</strong>'
-            f'<span class="hist-meta">{h["time"]} — {h["summary"]}</span></a>'
+            f'<a class="{cls}" href="{href}"{root_attr}><strong class="hist-hash">{label}</strong>'
+            f'<span class="hist-meta">{html.escape(h["time"])} — {html.escape(h["summary"])}</span></a>'
         )
 
     materials = load_materials()
@@ -2574,12 +2659,12 @@ if __name__ == "__main__":
 
     TARGET_DIR, TARGET_FILE = resolve_target(args.target)
     COMMENTS_FILE = TARGET_DIR / "comments.json"
-    HISTORY_FILE = get_history_file(TARGET_FILE)
     PORT = args.port
     DEFAULT_AUTHOR = args.author
 
+    ensure_git_repo()
     with LOCK:
-        load_history_locked()
+        load_git_history_locked()
     refresh_state()
     threading.Thread(target=watcher, daemon=True).start()
     with ReusableTCPServer(("127.0.0.1", PORT), LiveHandler) as httpd:
