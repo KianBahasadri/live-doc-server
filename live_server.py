@@ -1317,6 +1317,17 @@ UI_INJECT_TEMPLATE = r"""
     white-space: nowrap;
     pointer-events: auto;
   }
+  .__section_wc_badge .__wc_num {
+    display: block;
+    padding-bottom: 2px;
+    border-bottom: 1px solid currentColor;
+    line-height: 1.05;
+  }
+  .__section_wc_badge .__wc_den {
+    display: block;
+    padding-top: 2px;
+    line-height: 1.05;
+  }
   .__section_wc_badge.over {
     background: #fef2f2;
     border-color: #dc2626;
@@ -2089,7 +2100,7 @@ UI_INJECT_TEMPLATE = r"""
 
       const badge = document.createElement("span");
       badge.className = "__section_wc_badge" + (isOver ? " over" : "");
-      badge.innerHTML = `${info.n}<br>/ ${info.max}`;
+      badge.innerHTML = `<span class="__wc_num">${info.n}</span><span class="__wc_den">${info.max}</span>`;
       const rangeText = info.min > 0 ? `${info.min}–${info.max}` : `max ${info.max}`;
       badge.title = `${info.label}: ${info.n} words (limit: ${rangeText})`;
 
