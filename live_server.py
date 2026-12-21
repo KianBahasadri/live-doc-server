@@ -1115,6 +1115,9 @@ UI_INJECT_TEMPLATE = r"""
     body:not(.__show_page_breaks) > main.document {
       padding-left: 2.25rem !important;
       padding-right: 2.25rem !important;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, sans-serif !important;
+      font-size: 13.5pt !important;
+      line-height: 1.65 !important;
     }
   }
   body.__show_page_breaks hr.page-break {
@@ -1288,7 +1291,7 @@ UI_INJECT_TEMPLATE = r"""
   }
   .__section_wc_bracket {
     position: absolute;
-    width: 10px;
+    width: 18px;
     border-top: 1.5px solid rgba(100, 116, 139, 0.35);
     border-right: 1.5px solid rgba(100, 116, 139, 0.35);
     border-bottom: 1.5px solid rgba(100, 116, 139, 0.35);
@@ -2084,7 +2087,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function renderSectionWordLimits() {
     const mainStyle = getComputedStyle(docMainEl);
-    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 4;
+    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) - 1;
 
     docMainEl.querySelectorAll("[data-word-max], [data-word-limit]").forEach((el) => {
       el.querySelectorAll(":scope > .__section_wc_bracket, :scope > .__section_wc_badge").forEach((b) => b.remove());
@@ -2595,7 +2598,7 @@ body.__show_page_breaks main.document.__page_clone {
       bracket.className = "__section_wc_bracket" + (isOver ? " over" : "");
       bracket.style.top = `${topPx}px`;
       bracket.style.height = `${Math.max(20, botPx - topPx)}px`;
-      bracket.style.left = "calc(100% + 4px)";
+      bracket.style.left = "calc(100% - 1px)";
 
       const badge = document.createElement("span");
       badge.className = "__section_wc_badge" + (isOver ? " over" : "");
