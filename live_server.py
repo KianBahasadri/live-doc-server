@@ -1168,6 +1168,8 @@ UI_INJECT_TEMPLATE = r"""
   }
   #__paged_view {
     display: none;
+    position: relative;
+    width: fit-content;
     flex-direction: column;
     align-items: center;
     gap: 28px;
@@ -2305,6 +2307,7 @@ body.__show_page_breaks main.document.__page_clone {
       docMainEl.style.zoom = (currentZoom / 100).toFixed(2);
       setSettingsOpen(false);
       renderSectionWordLimits();
+      if (typeof updateSelectionWordCount === "function") updateSelectionWordCount();
       return;
     }
 
@@ -2513,6 +2516,7 @@ body.__show_page_breaks main.document.__page_clone {
     baseClone.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line, hr.page-break").forEach((n) => n.remove());
 
     pagedViewEl.style.zoom = (currentZoom / 100).toFixed(2);
+    const sheetEls = [];
     slices.forEach((sl, idx) => {
       const sheet = document.createElement("div");
       sheet.className = "__page_sheet";
@@ -2541,10 +2545,56 @@ body.__show_page_breaks main.document.__page_clone {
       sheet.appendChild(vp);
       sheet.appendChild(footer);
       pagedViewEl.appendChild(sheet);
+      sheetEls.push(sheet);
+    });
+
+    // Render vertical section word-count brackets cleanly outside the page sheets
+    function mapYToPaged(y) {
+      for (let i = 0; i < slices.length; i++) {
+        const sl = slices[i];
+        if (y <= sl.endY || i === slices.length - 1) {
+          const clamped = Math.max(sl.startY, Math.min(sl.endY, y));
+          return sheetEls[i].offsetTop + padTop + (clamped - sl.startY);
+        }
+      }
+      return 0;
+    }
+    docMainEl.querySelectorAll("[data-word-max], [data-word-limit]").forEach((el) => {
+      const info = getSectionLimitInfo(el);
+      if (!info.max) return;
+      const excludeSel = (el.dataset.limitExclude || "").trim();
+      const countedChildren = Array.from(el.children).filter((ch) => {
+        if (ch.classList.contains("__section_wc_bracket") || ch.classList.contains("__section_wc_badge")) return false;
+        if (excludeSel && ch.matches(excludeSel)) return false;
+        return true;
+      });
+      let yStart = rectOf(el).top;
+      let yEnd = rectOf(el).bottom;
+      if (countedChildren.length) {
+        yStart = rectOf(countedChildren[0]).top;
+        yEnd = rectOf(countedChildren[countedChildren.length - 1]).bottom;
+      }
+      const topPx = mapYToPaged(yStart);
+      const botPx = mapYToPaged(yEnd);
+      const isOver = info.status === "over";
+      const bracket = document.createElement("div");
+      bracket.className = "__section_wc_bracket" + (isOver ? " over" : "");
+      bracket.style.top = `${topPx}px`;
+      bracket.style.height = `${Math.max(20, botPx - topPx)}px`;
+      bracket.style.left = "calc(100% + 10px)";
+
+      const badge = document.createElement("span");
+      badge.className = "__section_wc_badge" + (isOver ? " over" : "");
+      badge.innerHTML = `<span class="__wc_num">${info.n}</span><span class="__wc_den">${info.max}</span>`;
+      const rangeText = info.min > 0 ? `${info.min}–${info.max}` : `max ${info.max}`;
+      badge.title = `${info.label}: ${info.n} words (limit: ${rangeText})`;
+
+      bracket.appendChild(badge);
+      pagedViewEl.appendChild(bracket);
     });
 
     renderSectionWordLimits();
-    if (typeof updateWcHud === "function") updateWcHud();
+    if (typeof updateSelectionWordCount === "function") updateSelectionWordCount();
   }
 
   pageBreaksBtn.addEventListener("click", () => {
