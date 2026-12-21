@@ -92,10 +92,13 @@ UI_INJECT_TEMPLATE = r"""
     0% { opacity: 0; transform: scaleY(0.35); }
     100% { opacity: 1; transform: scaleY(1); }
   }
+  html, body {
+    overflow-x: hidden !important;
+  }
   body {
     padding-top: 66px !important;
     padding-left: 238px !important;
-    padding-right: 376px !important;
+    padding-right: 386px !important;
   }
   body.__ui_ready {
     transition: padding-left 0.42s var(--__spring_soft), padding-right 0.42s var(--__spring_soft);
@@ -104,7 +107,7 @@ UI_INJECT_TEMPLATE = r"""
     padding-left: 16px !important;
   }
   body.__comments_collapsed {
-    padding-right: 52px !important;
+    padding-right: 68px !important;
   }
   #__top_tabs {
     position: fixed;
@@ -1114,9 +1117,6 @@ UI_INJECT_TEMPLATE = r"""
       padding-right: 2.25rem !important;
     }
   }
-  body.__show_page_breaks {
-    overflow-x: auto;
-  }
   body.__show_page_breaks hr.page-break {
     display: none;
   }
@@ -2005,6 +2005,20 @@ UI_INJECT_TEMPLATE = r"""
 
   switchTab(sessionStorage.getItem(TAB_KEY) || "work", false);
 
+  function computePagedZoom() {
+    const bs = getComputedStyle(document.body);
+    const padL = parseFloat(bs.paddingLeft) || 0;
+    const padR = parseFloat(bs.paddingRight) || 0;
+    let paperW = 816;
+    if (typeof PAPER_SIZES !== "undefined" && typeof printPrefs !== "undefined" && PAPER_SIZES[printPrefs.paper]) {
+      paperW = PAPER_SIZES[printPrefs.paper].w;
+    }
+    const needed = paperW + 46;
+    const avail = Math.max(240, window.innerWidth - padL - padR);
+    const fit = avail < needed ? Math.max(0.45, avail / needed) : 1;
+    return Math.min(currentZoom / 100, fit);
+  }
+
   function applyZoom(pct, animate) {
     const prevZoom = currentZoom;
     currentZoom = Math.min(160, Math.max(60, pct));
@@ -2012,7 +2026,7 @@ UI_INJECT_TEMPLATE = r"""
     const isPaged = document.body.classList.contains("__show_page_breaks");
     docMainEl.style.zoom = isPaged ? "1" : (currentZoom / 100).toFixed(2);
     const pv = document.getElementById("__paged_view");
-    if (pv) pv.style.zoom = (currentZoom / 100).toFixed(2);
+    if (pv) pv.style.zoom = computePagedZoom().toFixed(3);
     zoomLabelEl.textContent = currentZoom + "%";
     if (animate && currentZoom !== prevZoom) {
       docMainEl.classList.remove("__anim_zoom_in", "__anim_zoom_out");
@@ -2070,7 +2084,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function renderSectionWordLimits() {
     const mainStyle = getComputedStyle(docMainEl);
-    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 6;
+    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 4;
 
     docMainEl.querySelectorAll("[data-word-max], [data-word-limit]").forEach((el) => {
       el.querySelectorAll(":scope > .__section_wc_bracket, :scope > .__section_wc_badge").forEach((b) => b.remove());
@@ -2515,7 +2529,7 @@ body.__show_page_breaks main.document.__page_clone {
     baseClone.removeAttribute("id");
     baseClone.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line, hr.page-break").forEach((n) => n.remove());
 
-    pagedViewEl.style.zoom = (currentZoom / 100).toFixed(2);
+    pagedViewEl.style.zoom = computePagedZoom().toFixed(3);
     const sheetEls = [];
     slices.forEach((sl, idx) => {
       const sheet = document.createElement("div");
@@ -2581,7 +2595,7 @@ body.__show_page_breaks main.document.__page_clone {
       bracket.className = "__section_wc_bracket" + (isOver ? " over" : "");
       bracket.style.top = `${topPx}px`;
       bracket.style.height = `${Math.max(20, botPx - topPx)}px`;
-      bracket.style.left = "calc(100% + 10px)";
+      bracket.style.left = "calc(100% + 4px)";
 
       const badge = document.createElement("span");
       badge.className = "__section_wc_badge" + (isOver ? " over" : "");
