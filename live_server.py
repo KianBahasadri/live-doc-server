@@ -94,17 +94,17 @@ UI_INJECT_TEMPLATE = r"""
   }
   body {
     padding-top: 66px !important;
-    padding-left: 245px !important;
-    padding-right: 400px !important;
+    padding-left: 238px !important;
+    padding-right: 376px !important;
   }
   body.__ui_ready {
     transition: padding-left 0.42s var(--__spring_soft), padding-right 0.42s var(--__spring_soft);
   }
   body.__history_collapsed {
-    padding-left: 24px !important;
+    padding-left: 16px !important;
   }
   body.__comments_collapsed {
-    padding-right: 76px !important;
+    padding-right: 52px !important;
   }
   #__top_tabs {
     position: fixed;
@@ -1108,6 +1108,12 @@ UI_INJECT_TEMPLATE = r"""
   main.document.__anim_zoom_out {
     animation: __zoom_out_bounce 0.32s var(--__spring) both;
   }
+  @media screen {
+    body:not(.__show_page_breaks) > main.document {
+      padding-left: 2.25rem !important;
+      padding-right: 2.25rem !important;
+    }
+  }
   body.__show_page_breaks {
     overflow-x: auto;
   }
@@ -1297,10 +1303,12 @@ UI_INJECT_TEMPLATE = r"""
     left: 100%;
     transform: translate(-50%, -50%);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-    padding: 2px 7px;
+    line-height: 1.15;
+    text-align: center;
+    padding: 3px 5px;
     border-radius: 6px;
     border: 1px solid #d1d5db;
     background: #ffffff;
@@ -2081,7 +2089,7 @@ UI_INJECT_TEMPLATE = r"""
 
       const badge = document.createElement("span");
       badge.className = "__section_wc_badge" + (isOver ? " over" : "");
-      badge.textContent = `${info.n} / ${info.max}`;
+      badge.innerHTML = `${info.n}<br>/ ${info.max}`;
       const rangeText = info.min > 0 ? `${info.min}–${info.max}` : `max ${info.max}`;
       badge.title = `${info.label}: ${info.n} words (limit: ${rangeText})`;
 
