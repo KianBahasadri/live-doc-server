@@ -1116,8 +1116,8 @@ UI_INJECT_TEMPLATE = r"""
       padding-left: 2.25rem !important;
       padding-right: 2.25rem !important;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, sans-serif !important;
-      font-size: 13.5pt !important;
-      line-height: 1.65 !important;
+      font-size: 12pt !important;
+      line-height: 1.6 !important;
     }
   }
   body.__show_page_breaks hr.page-break {
