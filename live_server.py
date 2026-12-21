@@ -1084,6 +1084,32 @@ UI_INJECT_TEMPLATE = r"""
     text-transform: uppercase;
     color: #9ca3af;
   }
+  .__page_break_line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 1.5px dashed rgba(100, 116, 139, 0.55);
+    pointer-events: none;
+    user-select: none;
+    z-index: 4;
+  }
+  .__page_break_line span {
+    position: absolute;
+    right: 10px;
+    top: -9px;
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.3;
+  }
 
   /* Bottom-right selection & section word count HUD */
   #__wc_hud {
@@ -1191,6 +1217,7 @@ UI_INJECT_TEMPLATE = r"""
     #__export_controls,
     #__wc_hud,
     .__page_gap,
+    .__page_break_line,
     .__section_wc_bracket,
     .__section_wc_badge {
       display: none !important;
@@ -1843,7 +1870,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function extractLiveText(el, excludeSelector) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll(".__page_gap, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    clone.querySelectorAll(".__page_gap, .__page_break_line, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     if (excludeSelector && excludeSelector.trim()) {
       clone.querySelectorAll(excludeSelector).forEach((node) => node.remove());
     }
@@ -1909,7 +1936,7 @@ UI_INJECT_TEMPLATE = r"""
     const frag = range.cloneContents();
     const wrap = document.createElement("div");
     wrap.appendChild(frag);
-    wrap.querySelectorAll(".__page_gap, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
+    wrap.querySelectorAll(".__page_gap, .__page_break_line, .__section_wc_bracket, .__section_wc_badge, del.__diff_del").forEach((node) => node.remove());
     return countWords(wrap.innerText || wrap.textContent || "");
   }
 
@@ -2041,6 +2068,10 @@ body.__show_page_breaks main.document {
   ${bodyOverrides}
 }
 @media print {
+  p, li {
+    orphans: 2;
+    widows: 2;
+  }
   body, main.document {
     ${bodyOverrides}
   }
@@ -2063,7 +2094,7 @@ body.__show_page_breaks main.document {
   }
 
   function renderPageBreaks() {
-    docMainEl.querySelectorAll(".__page_gap").forEach((g) => g.remove());
+    docMainEl.querySelectorAll(".__page_gap, .__page_break_line").forEach((g) => g.remove());
     document.body.classList.toggle("__show_page_breaks", showPageBreaks);
     pageBreaksBtn.classList.toggle("active", showPageBreaks);
     pageBreaksBtn.textContent = showPageBreaks ? "Pages: On" : "Pages: Off";
@@ -2087,6 +2118,54 @@ body.__show_page_breaks main.document {
     function rectOf(el) {
       const r = el.getBoundingClientRect();
       return { top: r.top / zoom, bottom: r.bottom / zoom };
+    }
+
+    function getLineBoxes(el) {
+      const rects = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          const st = getComputedStyle(p);
+          if (st.display === "none" || st.visibility === "hidden") return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let node;
+      const range = document.createRange();
+      while ((node = walker.nextNode())) {
+        range.selectNodeContents(node);
+        for (const r of Array.from(range.getClientRects())) {
+          if (r.height < 1 || r.width < 1) continue;
+          rects.push({ top: r.top / zoom, bottom: r.bottom / zoom });
+        }
+      }
+      if (!rects.length) return [];
+      rects.sort((a, b) => a.top - b.top);
+      const lines = [];
+      for (const r of rects) {
+        const prev = lines[lines.length - 1];
+        if (prev && r.top < prev.bottom - 2) {
+          prev.top = Math.min(prev.top, r.top);
+          prev.bottom = Math.max(prev.bottom, r.bottom);
+        } else {
+          lines.push({ top: r.top, bottom: r.bottom });
+        }
+      }
+      return lines;
+    }
+
+    function insertBreakLineAt(absY, pageNum) {
+      const mainTop = docMainEl.getBoundingClientRect().top / zoom;
+      const line = document.createElement("div");
+      line.className = "__page_break_line";
+      line.setAttribute("role", "presentation");
+      line.style.top = `${Math.round(absY - mainTop)}px`;
+      line.dataset.page = String(pageNum);
+      line.innerHTML = `<span>Page ${pageNum}</span>`;
+      docMainEl.appendChild(line);
+      return line;
     }
 
     function insertGapBefore(targetEl, pageNum, extraTopSpace) {
@@ -2129,7 +2208,12 @@ body.__show_page_breaks main.document {
     const blocks = [];
     function collectBlocks(container) {
       for (const ch of Array.from(container.children)) {
-        if (ch.classList.contains("__section_wc_bracket") || ch.classList.contains("__section_wc_badge") || ch.classList.contains("__page_gap")) {
+        if (
+          ch.classList.contains("__section_wc_bracket") ||
+          ch.classList.contains("__section_wc_badge") ||
+          ch.classList.contains("__page_gap") ||
+          ch.classList.contains("__page_break_line")
+        ) {
           continue;
         }
         if (ch.matches("hr.page-break")) {
@@ -2159,6 +2243,7 @@ body.__show_page_breaks main.document {
     let pageStartY = null;
     let lastBottomY = null;
     let pageBlocks = [];
+    const breakLines = [];
 
     for (const blk of blocks) {
       if (blk.matches("hr.page-break")) {
@@ -2182,25 +2267,86 @@ body.__show_page_breaks main.document {
         continue;
       }
 
-      const usedWithBlk = r.bottom - pageStartY;
-      if (usedWithBlk > PAGE_CONTENT_H) {
-        // Pull trailing headings / keep-with-next blocks onto the new page
-        const pulled = [];
-        while (pageBlocks.length > 1 && pulled.length < 3 && isKeepWithNext(pageBlocks[pageBlocks.length - 1])) {
-          pulled.unshift(pageBlocks.pop());
-        }
-        const breakTarget = pulled.length ? pulled[0] : blk;
-        const prevEndEl = pageBlocks[pageBlocks.length - 1];
-        const used = Math.max(0, rectOf(prevEndEl).bottom - pageStartY);
-        const extraTop = Math.max(padBottom, PAGE_CONTENT_H - used + padBottom);
-        pageNum += 1;
-        insertGapBefore(breakTarget, pageNum, extraTop);
-        pageStartY = rectOf(breakTarget).top;
-        lastBottomY = rectOf(blk).bottom;
-        pageBlocks = [...pulled, blk];
-      } else {
+      if (r.bottom - pageStartY <= PAGE_CONTENT_H) {
         lastBottomY = Math.max(lastBottomY, r.bottom);
         pageBlocks.push(blk);
+        continue;
+      }
+
+      // Block crosses the bottom of the current page.
+      // Match real browser pagination: split tall text blocks between lines
+      // (respecting orphans/widows >= 2) using overlay guide lines instead of
+      // shoving the entire paragraph onto the next page.
+      const st = getComputedStyle(blk);
+      const keepTogether =
+        /^H[1-6]$/.test(blk.tagName) ||
+        st.breakInside === "avoid" ||
+        st.pageBreakInside === "avoid";
+      const splittableTag =
+        blk.tagName === "P" || blk.tagName === "LI" || blk.tagName === "BLOCKQUOTE";
+      const lines = !keepTogether && splittableTag ? getLineBoxes(blk) : [];
+
+      if (lines.length >= 4) {
+        let lineIdx = 0;
+        let didSplit = false;
+        while (lineIdx < lines.length) {
+          // Find first line that exceeds the current page boundary
+          let overflowIdx = -1;
+          for (let i = lineIdx; i < lines.length; i++) {
+            if (lines[i].bottom - pageStartY > PAGE_CONTENT_H) {
+              overflowIdx = i;
+              break;
+            }
+          }
+          if (overflowIdx === -1) break;
+
+          // Respect orphans (min 2 lines at bottom) & widows (min 2 lines at top)
+          let splitAt = overflowIdx;
+          const remaining = lines.length - splitAt;
+          if (splitAt - lineIdx >= 2 && remaining === 1 && splitAt - lineIdx > 2) {
+            splitAt -= 1;
+          }
+          if (splitAt - lineIdx < 2) {
+            if (!didSplit) break; // fewer than 2 lines fit on this page -> move block
+            splitAt = overflowIdx;
+          }
+
+          if (splitAt === 0 && !didSplit) break;
+          const breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2;
+          pageNum += 1;
+          breakLines.push(insertBreakLineAt(breakY, pageNum));
+          pageStartY = lines[splitAt].top;
+          lineIdx = splitAt;
+          didSplit = true;
+        }
+        if (didSplit) {
+          lastBottomY = lines[lines.length - 1].bottom;
+          pageBlocks = [blk];
+          continue;
+        }
+      }
+
+      // Atomic / short / heading-only break: place line before the block
+      // (pulling any trailing keep-with-next headings with it).
+      const pulled = [];
+      while (pageBlocks.length > 1 && pulled.length < 3 && isKeepWithNext(pageBlocks[pageBlocks.length - 1])) {
+        pulled.unshift(pageBlocks.pop());
+      }
+      const breakTarget = pulled.length ? pulled[0] : blk;
+      const prevEndEl = pageBlocks[pageBlocks.length - 1];
+      const breakY = (rectOf(prevEndEl).bottom + rectOf(breakTarget).top) / 2;
+      pageNum += 1;
+      breakLines.push(insertBreakLineAt(breakY, pageNum));
+      pageStartY = rectOf(breakTarget).top;
+      lastBottomY = r.bottom;
+      pageBlocks = [...pulled, blk];
+    }
+
+    // Label each overlay line with total page count ("Page 2 / 4")
+    if (pageNum > 1) {
+      for (const line of breakLines) {
+        const sp = line.querySelector("span");
+        if (sp) sp.textContent = `Page ${line.dataset.page} / ${pageNum}`;
       }
     }
 
