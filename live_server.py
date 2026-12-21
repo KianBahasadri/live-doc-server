@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.parse
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -288,7 +289,7 @@ UI_INJECT_TEMPLATE = r"""
     transform: translateX(-22px) scale(0.82);
   }
   #__reopen_comments_btn {
-    top: 162px;
+    top: 184px;
     right: 14px;
     transform: translateX(22px) scale(0.82);
   }
@@ -313,7 +314,7 @@ UI_INJECT_TEMPLATE = r"""
   }
   body.__comments_collapsed #__zoom_controls,
   body.__comments_collapsed #__page_breaks_btn,
-  body.__comments_collapsed #__export_pdf_btn,
+  body.__comments_collapsed #__export_controls,
   body.__comments_collapsed #__wc_hud {
     right: 14px;
   }
@@ -778,7 +779,7 @@ UI_INJECT_TEMPLATE = r"""
     color: #ffffff;
     font-weight: 600;
   }
-  #__export_pdf_btn {
+  #__export_controls {
     position: fixed;
     top: 126px;
     right: 350px;
@@ -787,28 +788,61 @@ UI_INJECT_TEMPLATE = r"""
     color: #9ca3af;
     border: 1px solid #374151;
     border-radius: 8px;
-    padding: 5px 10px;
+    padding: 4px 6px 3px;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    user-select: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+  }
+  body.__ui_ready #__export_controls {
+    transition: right 0.42s var(--__spring);
+  }
+  #__export_controls .__export_label {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #9ca3af;
+    line-height: 1.1;
+    pointer-events: none;
+  }
+  #__export_controls .__export_row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+  }
+  #__export_controls button {
+    background: transparent;
+    color: #e5e7eb;
+    border: none;
+    border-radius: 5px;
+    padding: 3px 8px;
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
-    user-select: none;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
+    line-height: 1.1;
+    transition: background 0.15s ease, color 0.15s ease, transform 0.2s var(--__spring_snappy);
   }
-  body.__ui_ready #__export_pdf_btn {
-    transition: right 0.42s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
-  }
-  #__export_pdf_btn:hover {
+  #__export_controls button:hover {
     background: #1f2937;
-    color: #f3f4f6;
+    color: #ffffff;
   }
-  #__export_pdf_btn:active {
-    transform: scale(0.92);
+  #__export_controls button:active {
+    transform: scale(0.9);
   }
-  #__export_pdf_btn:disabled {
-    opacity: 0.65;
+  #__export_controls button:disabled {
+    opacity: 0.6;
     cursor: wait;
+  }
+  #__export_controls .__export_pipe {
+    color: #4b5563;
+    font-size: 11px;
+    line-height: 1;
+    pointer-events: none;
+    padding: 0 1px;
   }
   main.document {
     position: relative;
@@ -960,7 +994,7 @@ UI_INJECT_TEMPLATE = r"""
     #__selection_comment_btn,
     #__zoom_controls,
     #__page_breaks_btn,
-    #__export_pdf_btn,
+    #__export_controls,
     #__wc_hud,
     .__page_gap,
     .__section_wc_bracket,
@@ -1040,7 +1074,14 @@ UI_INJECT_TEMPLATE = r"""
 </div>
 
 <button type="button" id="__page_breaks_btn" title="Toggle visual page-break guides">Pages: Off</button>
-<button type="button" id="__export_pdf_btn" title="Export clean PDF">Export PDF</button>
+<div id="__export_controls" role="group" aria-label="Export options">
+  <span class="__export_label">Export</span>
+  <div class="__export_row">
+    <button type="button" id="__export_pdf_btn" title="Export clean PDF">PDF</button>
+    <span class="__export_pipe" aria-hidden="true">|</span>
+    <button type="button" id="__export_git_btn" title="Export Git repository history (.zip)">Git</button>
+  </div>
+</div>
 <button type="button" id="__reopen_comments_btn" title="Show Comments">&laquo; Comments</button>
 
 <div id="__wc_hud"></div>
@@ -1790,40 +1831,53 @@ UI_INJECT_TEMPLATE = r"""
     renderPageBreaks();
   });
 
+  async function runDownloadExport(btn, urlPath, fallbackName, onError) {
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "…";
+    try {
+      const res = await fetch(urlPath, { cache: "no-store" });
+      if (!res.ok) {
+        if (onError) onError();
+        return;
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("Content-Disposition") || "";
+      const m = cd.match(/filename="([^"]+)"/);
+      const fname = m ? m[1] : fallbackName;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      btn.textContent = "✓";
+      setTimeout(() => { btn.textContent = origText; }, 1100);
+    } catch {
+      if (onError) onError();
+    } finally {
+      btn.disabled = false;
+      if (btn.textContent === "…") btn.textContent = origText;
+    }
+  }
+
   const exportPdfBtn = document.getElementById("__export_pdf_btn");
   if (exportPdfBtn) {
-    exportPdfBtn.addEventListener("click", async () => {
-      const origText = exportPdfBtn.textContent;
-      exportPdfBtn.disabled = true;
-      exportPdfBtn.textContent = "Exporting…";
-      try {
-        const res = await fetch("/__export.pdf", { cache: "no-store" });
-        if (!res.ok) {
-          window.print();
-          return;
-        }
-        const blob = await res.blob();
-        const cd = res.headers.get("Content-Disposition") || "";
-        const m = cd.match(/filename="([^"]+)"/);
-        const fname = m ? m[1] : "document.pdf";
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = fname;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        exportPdfBtn.textContent = "Exported!";
-        setTimeout(() => { exportPdfBtn.textContent = origText; }, 1200);
-      } catch {
-        window.print();
-      } finally {
-        exportPdfBtn.disabled = false;
-        if (exportPdfBtn.textContent === "Exporting…") {
-          exportPdfBtn.textContent = origText;
-        }
-      }
+    exportPdfBtn.addEventListener("click", () => {
+      runDownloadExport(exportPdfBtn, "/__export.pdf", "document.pdf", () => window.print());
+    });
+  }
+
+  const exportGitBtn = document.getElementById("__export_git_btn");
+  if (exportGitBtn) {
+    exportGitBtn.addEventListener("click", () => {
+      runDownloadExport(exportGitBtn, "/__export.git.zip", "document-git.zip", () => {
+        const orig = exportGitBtn.textContent;
+        exportGitBtn.textContent = "N/A";
+        setTimeout(() => { exportGitBtn.textContent = orig; }, 1200);
+      });
     });
   }
 
@@ -2423,6 +2477,42 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
         if path == "/__comments":
             with LOCK:
                 self.send_json(STATE["comments"])
+            return
+
+        if path == "/__export.git.zip":
+            git_dir = TARGET_DIR / ".git"
+            if not GIT_ENABLED or not git_dir.is_dir():
+                self.send_json({"error": "No Git repository for this project"}, status=404)
+                return
+            slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", TARGET_DIR.name or "document").strip("-") or "document"
+            tmp_zip = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+                    tmp_zip = Path(tf.name)
+                with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    if TARGET_FILE.is_file():
+                        zf.write(TARGET_FILE, arcname=f"{slug}/{TARGET_FILE.name}")
+                    for root, _, files in os.walk(git_dir):
+                        for fn in files:
+                            fp = Path(root) / fn
+                            rel_p = fp.relative_to(TARGET_DIR)
+                            zf.write(fp, arcname=f"{slug}/{rel_p.as_posix()}")
+                zip_bytes = tmp_zip.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{slug}-git.zip"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+            except Exception as exc:
+                self.send_json({"error": str(exc)}, status=500)
+            finally:
+                if tmp_zip is not None:
+                    try:
+                        tmp_zip.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             return
 
         if path == "/__export.pdf":
