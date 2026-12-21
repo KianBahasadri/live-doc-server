@@ -95,7 +95,7 @@ UI_INJECT_TEMPLATE = r"""
   body {
     padding-top: 66px !important;
     padding-left: 245px !important;
-    padding-right: 435px !important;
+    padding-right: 400px !important;
   }
   body.__ui_ready {
     transition: padding-left 0.42s var(--__spring_soft), padding-right 0.42s var(--__spring_soft);
@@ -104,7 +104,7 @@ UI_INJECT_TEMPLATE = r"""
     padding-left: 24px !important;
   }
   body.__comments_collapsed {
-    padding-right: 115px !important;
+    padding-right: 76px !important;
   }
   #__top_tabs {
     position: fixed;
@@ -2049,7 +2049,7 @@ UI_INJECT_TEMPLATE = r"""
 
   function renderSectionWordLimits() {
     const mainStyle = getComputedStyle(docMainEl);
-    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 12;
+    const outsideRight = (parseFloat(mainStyle.paddingRight) || 0) + (parseFloat(mainStyle.borderRightWidth) || 0) + 6;
 
     docMainEl.querySelectorAll("[data-word-max], [data-word-limit]").forEach((el) => {
       el.querySelectorAll(":scope > .__section_wc_bracket, :scope > .__section_wc_badge").forEach((b) => b.remove());
