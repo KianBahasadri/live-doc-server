@@ -1294,8 +1294,8 @@ UI_INJECT_TEMPLATE = r"""
   .__section_wc_badge {
     position: absolute;
     top: 50%;
-    left: calc(100% + 8px);
-    transform: translateY(-50%);
+    left: 100%;
+    transform: translate(-50%, -50%);
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 11px;
     font-weight: 500;
