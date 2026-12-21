@@ -355,9 +355,13 @@ UI_INJECT_TEMPLATE = r"""
     transform: scale(0.93);
   }
   body.__comments_collapsed #__zoom_controls,
-  body.__comments_collapsed #__page_breaks_btn,
+  body.__comments_collapsed #__page_breaks_controls,
   body.__comments_collapsed #__export_controls,
   body.__comments_collapsed #__wc_hud {
+    right: 14px;
+  }
+  body.__comments_collapsed #__page_settings_panel {
+    top: 162px;
     right: 14px;
   }
   #__history_sidebar {
@@ -786,40 +790,179 @@ UI_INJECT_TEMPLATE = r"""
     animation: __label_pop 0.28s var(--__spring) both;
   }
 
-  /* Page breaks toggle directly below zoom controls */
-  #__page_breaks_btn {
+  /* Page breaks pill + gear icon directly below zoom controls */
+  #__page_breaks_controls {
     position: fixed;
     top: 90px;
     right: 350px;
-    z-index: 10001;
+    z-index: 10002;
     background: #111827;
     color: #9ca3af;
     border: 1px solid #374151;
     border-radius: 8px;
-    padding: 5px 10px;
+    padding: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+    user-select: none;
+    overflow: hidden;
+  }
+  body.__ui_ready #__page_breaks_controls {
+    transition: right 0.42s var(--__spring), background 0.16s ease, border-color 0.16s ease;
+  }
+  body.__show_page_breaks #__page_breaks_controls {
+    background: #2563eb;
+    border-color: #3b82f6;
+  }
+  #__page_breaks_btn {
+    background: transparent;
+    color: #9ca3af;
+    border: none;
+    padding: 5px 10px;
+    font-family: inherit;
     font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
-    user-select: none;
-    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
-  }
-  body.__ui_ready #__page_breaks_btn {
-    transition: right 0.42s var(--__spring), background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s var(--__spring_snappy);
+    line-height: 1.2;
+    transition: background 0.16s ease, color 0.16s ease, transform 0.2s var(--__spring_snappy);
   }
   #__page_breaks_btn:hover {
     background: #1f2937;
     color: #f3f4f6;
   }
   #__page_breaks_btn:active {
-    transform: scale(0.92);
+    transform: scale(0.94);
   }
   #__page_breaks_btn.active {
-    background: #2563eb;
-    border-color: #3b82f6;
     color: #ffffff;
     font-weight: 600;
+  }
+  #__page_breaks_btn.active:hover {
+    background: #1d4ed8;
+  }
+  .__page_breaks_pipe {
+    display: none;
+    width: 1px;
+    height: 16px;
+    background: rgba(255, 255, 255, 0.3);
+    flex-shrink: 0;
+  }
+  body.__show_page_breaks .__page_breaks_pipe {
+    display: block;
+  }
+  #__page_settings_btn {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: #e0e7ff;
+    border: none;
+    padding: 5px 7px;
+    cursor: pointer;
+    line-height: 1;
+    transition: background 0.16s ease, color 0.16s ease, transform 0.2s var(--__spring_snappy);
+  }
+  body.__show_page_breaks #__page_settings_btn {
+    display: inline-flex;
+  }
+  #__page_settings_btn:hover,
+  #__page_settings_btn.open {
+    background: #1d4ed8;
+    color: #ffffff;
+  }
+  #__page_settings_btn:active {
+    transform: scale(0.9);
+  }
+  #__page_settings_panel {
+    display: none;
+    position: fixed;
+    top: 128px;
+    right: 52px;
+    z-index: 10003;
+    width: 238px;
+    background: #111827;
+    color: #e5e7eb;
+    border: 1px solid #374151;
+    border-radius: 10px;
+    padding: 12px 13px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 12px;
+    user-select: none;
+  }
+  body.__ui_ready #__page_settings_panel {
+    transition: right 0.42s var(--__spring);
+  }
+  body.__show_page_breaks #__page_settings_panel.open {
+    display: block;
+  }
+  #__page_settings_panel .__ps_header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #1f2937;
+  }
+  #__page_settings_panel .__ps_title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #9ca3af;
+  }
+  #__page_settings_panel .__ps_reset {
+    background: transparent;
+    border: 1px solid #374151;
+    color: #cbd5e1;
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  #__page_settings_panel .__ps_reset:hover {
+    background: #1f2937;
+    color: #ffffff;
+  }
+  #__page_settings_panel .__ps_row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 9px;
+  }
+  #__page_settings_panel .__ps_row:last-child {
+    margin-bottom: 0;
+  }
+  #__page_settings_panel .__ps_label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: #cbd5e1;
+  }
+  #__page_settings_panel .__ps_val {
+    font-variant-numeric: tabular-nums;
+    color: #93c5fd;
+    font-weight: 600;
+  }
+  #__page_settings_panel select {
+    width: 100%;
+    background: #1f2937;
+    color: #f3f4f6;
+    border: 1px solid #374151;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 11.5px;
+    font-family: inherit;
+  }
+  #__page_settings_panel input[type="range"] {
+    width: 100%;
+    accent-color: #3b82f6;
+    cursor: pointer;
+    margin: 0;
   }
   #__export_controls {
     position: fixed;
@@ -897,11 +1040,21 @@ UI_INJECT_TEMPLATE = r"""
   main.document.__anim_zoom_out {
     animation: __zoom_out_bounce 0.32s var(--__spring) both;
   }
+  body.__show_page_breaks {
+    overflow-x: auto;
+  }
   body.__show_page_breaks hr.page-break {
     display: none;
   }
   body.__show_page_breaks main.document {
-    box-shadow: none;
+    box-sizing: border-box !important;
+    width: var(--__paper_w, 816px) !important;
+    min-width: var(--__paper_w, 816px) !important;
+    max-width: var(--__paper_w, 816px) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    border: none !important;
+    box-shadow: 0 1px 12px rgba(0, 0, 0, 0.10) !important;
   }
   .__page_gap {
     position: relative;
@@ -1033,7 +1186,8 @@ UI_INJECT_TEMPLATE = r"""
     #__reopen_comments_btn,
     #__selection_comment_btn,
     #__zoom_controls,
-    #__page_breaks_btn,
+    #__page_breaks_controls,
+    #__page_settings_panel,
     #__export_controls,
     #__wc_hud,
     .__page_gap,
@@ -1114,7 +1268,53 @@ UI_INJECT_TEMPLATE = r"""
   <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
 </div>
 
-<button type="button" id="__page_breaks_btn" title="Toggle visual page-break guides">Pages: Off</button>
+<div id="__page_breaks_controls" role="group" aria-label="Page preview controls">
+  <button type="button" id="__page_breaks_btn" title="Toggle print-accurate page preview">Pages: Off</button>
+  <span class="__page_breaks_pipe" aria-hidden="true"></span>
+  <button type="button" id="__page_settings_btn" title="Page layout settings" aria-label="Page layout settings" aria-expanded="false" aria-controls="__page_settings_panel">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+    </svg>
+  </button>
+</div>
+<div id="__page_settings_panel" role="dialog" aria-label="Page layout settings">
+  <div class="__ps_header">
+    <span class="__ps_title">Page Layout</span>
+    <button type="button" class="__ps_reset" id="__ps_reset_btn">Reset</button>
+  </div>
+  <div class="__ps_row">
+    <label class="__ps_label" for="__ps_paper"><span>Paper</span></label>
+    <select id="__ps_paper">
+      <option value="letter">US Letter (8.5 &times; 11 in)</option>
+      <option value="a4">A4 (210 &times; 297 mm)</option>
+    </select>
+  </div>
+  <div class="__ps_row">
+    <label class="__ps_label" for="__ps_font"><span>Font</span></label>
+    <select id="__ps_font">
+      <option value="default">Document default</option>
+      <option value="times">Times New Roman</option>
+      <option value="georgia">Georgia</option>
+      <option value="garamond">EB Garamond / Garamond</option>
+      <option value="arial">Arial</option>
+      <option value="helvetica">Helvetica</option>
+      <option value="system">System Sans</option>
+    </select>
+  </div>
+  <div class="__ps_row">
+    <label class="__ps_label" for="__ps_size"><span>Font size</span><span class="__ps_val" id="__ps_size_val">Default</span></label>
+    <input type="range" id="__ps_size" min="8.5" max="15" step="0.5" value="12">
+  </div>
+  <div class="__ps_row">
+    <label class="__ps_label" for="__ps_line"><span>Line height</span><span class="__ps_val" id="__ps_line_val">Default</span></label>
+    <input type="range" id="__ps_line" min="1.0" max="2.2" step="0.05" value="1.6">
+  </div>
+  <div class="__ps_row">
+    <label class="__ps_label" for="__ps_margin"><span>Margins</span><span class="__ps_val" id="__ps_margin_val">1.00 in</span></label>
+    <input type="range" id="__ps_margin" min="0.4" max="1.5" step="0.05" value="1.0">
+  </div>
+</div>
 <div id="__export_controls" role="group" aria-label="Export options">
   <span class="__export_label">Export</span>
   <div class="__export_row">
@@ -1745,15 +1945,131 @@ UI_INJECT_TEMPLATE = r"""
   }
 
   const PAGE_BREAKS_KEY = "live_page_breaks";
+  const PRINT_PREFS_KEY = "live_print_prefs";
+  const FONT_STACKS = {
+    times: '"Times New Roman", Times, serif',
+    georgia: 'Georgia, "Times New Roman", serif',
+    garamond: '"EB Garamond", Garamond, Georgia, serif',
+    arial: 'Arial, Helvetica, sans-serif',
+    helvetica: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+    system: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+  };
+  const PAPER_SIZES = {
+    letter: { w: 816, h: 1056 },
+    a4: { w: 794, h: 1123 },
+  };
+  const DEFAULT_PRINT_PREFS = {
+    paper: "letter",
+    font: "default",
+    size: null,
+    line: null,
+    margin: 1.0,
+  };
+  function loadPrintPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PRINT_PREFS_KEY) || "null");
+      if (!raw || typeof raw !== "object") return { ...DEFAULT_PRINT_PREFS };
+      return {
+        paper: PAPER_SIZES[raw.paper] ? raw.paper : "letter",
+        font: raw.font === "default" || FONT_STACKS[raw.font] ? raw.font : "default",
+        size: typeof raw.size === "number" && Number.isFinite(raw.size) ? Math.min(15, Math.max(8.5, raw.size)) : null,
+        line: typeof raw.line === "number" && Number.isFinite(raw.line) ? Math.min(2.2, Math.max(1.0, raw.line)) : null,
+        margin: typeof raw.margin === "number" && Number.isFinite(raw.margin) ? Math.min(1.5, Math.max(0.4, raw.margin)) : 1.0,
+      };
+    } catch {
+      return { ...DEFAULT_PRINT_PREFS };
+    }
+  }
+  let printPrefs = loadPrintPrefs();
+  function savePrintPrefs() {
+    try { localStorage.setItem(PRINT_PREFS_KEY, JSON.stringify(printPrefs)); } catch {}
+  }
+
+  let printStyleEl = document.getElementById("__live_print_style");
+  if (!printStyleEl) {
+    printStyleEl = document.createElement("style");
+    printStyleEl.id = "__live_print_style";
+    document.head.appendChild(printStyleEl);
+  }
+
   const pageBreaksBtn = document.getElementById("__page_breaks_btn");
+  const pageSettingsBtn = document.getElementById("__page_settings_btn");
+  const pageSettingsPanel = document.getElementById("__page_settings_panel");
+  const psPaper = document.getElementById("__ps_paper");
+  const psFont = document.getElementById("__ps_font");
+  const psSize = document.getElementById("__ps_size");
+  const psSizeVal = document.getElementById("__ps_size_val");
+  const psLine = document.getElementById("__ps_line");
+  const psLineVal = document.getElementById("__ps_line_val");
+  const psMargin = document.getElementById("__ps_margin");
+  const psMarginVal = document.getElementById("__ps_margin_val");
+  const psResetBtn = document.getElementById("__ps_reset_btn");
+
   let showPageBreaks = sessionStorage.getItem(PAGE_BREAKS_KEY) === "on";
+
+  function syncPrintPanelUI() {
+    if (!psPaper) return;
+    psPaper.value = printPrefs.paper;
+    psFont.value = printPrefs.font;
+    psSize.value = String(printPrefs.size !== null ? printPrefs.size : 12);
+    psSizeVal.textContent = printPrefs.size !== null ? `${printPrefs.size} pt` : "Default";
+    psLine.value = String(printPrefs.line !== null ? printPrefs.line : 1.6);
+    psLineVal.textContent = printPrefs.line !== null ? printPrefs.line.toFixed(2) : "Default";
+    psMargin.value = String(printPrefs.margin);
+    psMarginVal.textContent = `${printPrefs.margin.toFixed(2)} in`;
+  }
+
+  function applyPrintStyles() {
+    if (!showPageBreaks) {
+      printStyleEl.textContent = "";
+      docMainEl.style.removeProperty("--__paper_w");
+      return;
+    }
+    const paper = PAPER_SIZES[printPrefs.paper] || PAPER_SIZES.letter;
+    docMainEl.style.setProperty("--__paper_w", `${paper.w}px`);
+    const fontRule = printPrefs.font !== "default" && FONT_STACKS[printPrefs.font]
+      ? `font-family: ${FONT_STACKS[printPrefs.font]} !important;`
+      : "";
+    const sizeRule = printPrefs.size !== null ? `font-size: ${printPrefs.size}pt !important;` : "";
+    const lineRule = printPrefs.line !== null ? `line-height: ${printPrefs.line} !important;` : "";
+    const marginIn = `${printPrefs.margin}in`;
+    const bodyOverrides = [fontRule, sizeRule, lineRule].filter(Boolean).join("\n  ");
+    printStyleEl.textContent = `
+@page { size: ${printPrefs.paper}; margin: ${marginIn}; }
+body.__show_page_breaks main.document {
+  padding: ${marginIn} !important;
+  ${bodyOverrides}
+}
+@media print {
+  body, main.document {
+    ${bodyOverrides}
+  }
+  main.document {
+    padding: 0 !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+}
+`;
+  }
+
+  function setSettingsOpen(open) {
+    if (!pageSettingsPanel || !pageSettingsBtn) return;
+    const active = !!open && showPageBreaks;
+    pageSettingsPanel.classList.toggle("open", active);
+    pageSettingsBtn.classList.toggle("open", active);
+    pageSettingsBtn.setAttribute("aria-expanded", active ? "true" : "false");
+  }
 
   function renderPageBreaks() {
     docMainEl.querySelectorAll(".__page_gap").forEach((g) => g.remove());
     document.body.classList.toggle("__show_page_breaks", showPageBreaks);
     pageBreaksBtn.classList.toggle("active", showPageBreaks);
     pageBreaksBtn.textContent = showPageBreaks ? "Pages: On" : "Pages: Off";
+    applyPrintStyles();
     if (!showPageBreaks) {
+      setSettingsOpen(false);
       renderSectionWordLimits();
       return;
     }
@@ -1762,11 +2078,11 @@ UI_INJECT_TEMPLATE = r"""
     const mainStyle = getComputedStyle(docMainEl);
     const bodyBg = getComputedStyle(document.body).backgroundColor || "#f3f4f6";
     const sheetBorderColor = mainStyle.borderLeftColor || "#d1d5db";
-    const padTop = parseFloat(mainStyle.paddingTop) || 56;
-    const padBottom = parseFloat(mainStyle.paddingBottom) || 56;
-    const sheetWidth = docMainEl.offsetWidth || 820;
-    const sheetHeight = Math.round(sheetWidth * (11 / 8.5));
-    const PAGE_CONTENT_H = Math.max(720, sheetHeight - padTop - padBottom);
+    const padTop = parseFloat(mainStyle.paddingTop) || printPrefs.margin * 96;
+    const padBottom = parseFloat(mainStyle.paddingBottom) || printPrefs.margin * 96;
+    const paper = PAPER_SIZES[printPrefs.paper] || PAPER_SIZES.letter;
+    const sheetHeight = paper.h;
+    const PAGE_CONTENT_H = Math.max(200, sheetHeight - padTop - padBottom);
 
     function rectOf(el) {
       const r = el.getBoundingClientRect();
@@ -1894,8 +2210,36 @@ UI_INJECT_TEMPLATE = r"""
   pageBreaksBtn.addEventListener("click", () => {
     showPageBreaks = !showPageBreaks;
     sessionStorage.setItem(PAGE_BREAKS_KEY, showPageBreaks ? "on" : "off");
+    if (!showPageBreaks) setSettingsOpen(false);
     renderPageBreaks();
   });
+
+  syncPrintPanelUI();
+  if (pageSettingsBtn && pageSettingsPanel) {
+    pageSettingsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setSettingsOpen(!pageSettingsPanel.classList.contains("open"));
+    });
+    pageSettingsPanel.addEventListener("click", (e) => e.stopPropagation());
+    document.addEventListener("click", () => setSettingsOpen(false));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    });
+    const onPrefChange = () => {
+      savePrintPrefs();
+      syncPrintPanelUI();
+      renderPageBreaks();
+    };
+    psPaper.addEventListener("change", () => { printPrefs.paper = psPaper.value; onPrefChange(); });
+    psFont.addEventListener("change", () => { printPrefs.font = psFont.value; onPrefChange(); });
+    psSize.addEventListener("input", () => { printPrefs.size = parseFloat(psSize.value); onPrefChange(); });
+    psLine.addEventListener("input", () => { printPrefs.line = parseFloat(psLine.value); onPrefChange(); });
+    psMargin.addEventListener("input", () => { printPrefs.margin = parseFloat(psMargin.value); onPrefChange(); });
+    psResetBtn.addEventListener("click", () => {
+      printPrefs = { ...DEFAULT_PRINT_PREFS };
+      onPrefChange();
+    });
+  }
 
   async function runDownloadExport(btn, urlPath, fallbackName, onError) {
     const origText = btn.textContent;
@@ -1932,7 +2276,17 @@ UI_INJECT_TEMPLATE = r"""
   const exportPdfBtn = document.getElementById("__export_pdf_btn");
   if (exportPdfBtn) {
     exportPdfBtn.addEventListener("click", () => {
-      runDownloadExport(exportPdfBtn, "/__export.pdf", "document.pdf", () => window.print());
+      let pdfUrl = "/__export.pdf";
+      if (showPageBreaks) {
+        const qp = new URLSearchParams();
+        qp.set("paper", printPrefs.paper);
+        qp.set("margin", String(printPrefs.margin));
+        if (printPrefs.font !== "default") qp.set("font", printPrefs.font);
+        if (printPrefs.size !== null) qp.set("size", String(printPrefs.size));
+        if (printPrefs.line !== null) qp.set("line", String(printPrefs.line));
+        pdfUrl += "?" + qp.toString();
+      }
+      runDownloadExport(exportPdfBtn, pdfUrl, "document.pdf", () => window.print());
     });
   }
 
@@ -3203,9 +3557,69 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
             if not chrome_bin or not TARGET_FILE.is_file():
                 self.send_json({"error": "Headless Chromium not found"}, status=501)
                 return
+            qs = urllib.parse.parse_qs(parsed.query)
+            font_map = {
+                "times": '"Times New Roman", Times, serif',
+                "georgia": 'Georgia, "Times New Roman", serif',
+                "garamond": '"EB Garamond", Garamond, Georgia, serif',
+                "arial": "Arial, Helvetica, sans-serif",
+                "helvetica": '"Helvetica Neue", Helvetica, Arial, sans-serif',
+                "system": 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            }
+            override_rules = []
+            page_rules = []
+            raw_paper = (qs.get("paper") or [""])[0].lower()
+            if raw_paper in ("letter", "a4"):
+                page_rules.append(f"size: {raw_paper};")
+            raw_margin = (qs.get("margin") or [""])[0]
+            if raw_margin:
+                try:
+                    mv = max(0.2, min(2.5, float(raw_margin)))
+                    page_rules.append(f"margin: {mv}in;")
+                except ValueError:
+                    pass
+            raw_font = (qs.get("font") or [""])[0].lower()
+            if raw_font in font_map:
+                override_rules.append(f"font-family: {font_map[raw_font]} !important;")
+            raw_size = (qs.get("size") or [""])[0]
+            if raw_size:
+                try:
+                    sv = max(6.0, min(24.0, float(raw_size)))
+                    override_rules.append(f"font-size: {sv}pt !important;")
+                except ValueError:
+                    pass
+            raw_line = (qs.get("line") or [""])[0]
+            if raw_line:
+                try:
+                    lv = max(0.8, min(3.0, float(raw_line)))
+                    override_rules.append(f"line-height: {lv} !important;")
+                except ValueError:
+                    pass
+
             slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", TARGET_DIR.name or "document").strip("-") or "document"
             tmp_pdf = None
+            tmp_html = None
             try:
+                source_uri = TARGET_FILE.resolve().as_uri()
+                if page_rules or override_rules:
+                    base_href = TARGET_FILE.resolve().parent.as_uri() + "/"
+                    css_parts = []
+                    if page_rules:
+                        css_parts.append(f"@page {{ {' '.join(page_rules)} }}")
+                    if override_rules:
+                        joined = " ".join(override_rules)
+                        css_parts.append(f"body, main.document {{ {joined} }}")
+                    inject = f'<base href="{html.escape(base_href, quote=True)}"><style>' + " ".join(css_parts) + "</style>"
+                    src_html = TARGET_FILE.read_text(encoding="utf-8", errors="replace")
+                    if "</head>" in src_html:
+                        src_html = src_html.replace("</head>", inject + "</head>", 1)
+                    else:
+                        src_html = inject + src_html
+                    with tempfile.NamedTemporaryFile(suffix=".html", mode="w", encoding="utf-8", delete=False) as hf:
+                        hf.write(src_html)
+                        tmp_html = Path(hf.name)
+                    source_uri = tmp_html.resolve().as_uri()
+
                 with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
                     tmp_pdf = Path(tf.name)
                 proc = subprocess.run(
@@ -3215,7 +3629,7 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
                         "--disable-gpu",
                         "--no-pdf-header-footer",
                         f"--print-to-pdf={tmp_pdf}",
-                        TARGET_FILE.resolve().as_uri(),
+                        source_uri,
                     ],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -3235,11 +3649,12 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
             except Exception as exc:
                 self.send_json({"error": str(exc)}, status=500)
             finally:
-                if tmp_pdf is not None:
-                    try:
-                        tmp_pdf.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+                for tp in (tmp_pdf, tmp_html):
+                    if tp is not None:
+                        try:
+                            tp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
             return
 
         if path in ("/", "/index.html", f"/{TARGET_FILE.name}"):
