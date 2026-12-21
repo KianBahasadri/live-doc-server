@@ -253,6 +253,11 @@ UI_INJECT_TEMPLATE = r"""
     border-color: #2d3748 !important;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5) !important;
   }
+  body.__mat_dark main.document.__page_clone {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
   body.__mat_dark main.document h1,
   body.__mat_dark main.document h2,
   body.__mat_dark main.document h3,
@@ -291,14 +296,6 @@ UI_INJECT_TEMPLATE = r"""
   body.__mat_dark mark.__comment_hl.author-user {
     background: rgba(192, 132, 252, 0.22);
     border-bottom-color: #c084fc;
-  }
-  body.__mat_dark .__page_break_line {
-    border-top-color: rgba(148, 163, 184, 0.45);
-  }
-  body.__mat_dark .__page_break_line span {
-    background: #1e293b;
-    color: #cbd5e1;
-    border-color: #334155;
   }
   body.__mat_dark .__section_wc_badge {
     background: #1e293b;
@@ -592,6 +589,7 @@ UI_INJECT_TEMPLATE = r"""
     z-index: 9999;
     display: flex;
     flex-direction: column;
+    padding-bottom: 58px;
     transform: translateX(0);
     will-change: transform;
   }
@@ -1116,7 +1114,7 @@ UI_INJECT_TEMPLATE = r"""
   body.__show_page_breaks hr.page-break {
     display: none;
   }
-  body.__show_page_breaks main.document {
+  body.__show_page_breaks > main.document {
     box-sizing: border-box !important;
     width: var(--__paper_w, 816px) !important;
     min-width: var(--__paper_w, 816px) !important;
@@ -1154,39 +1152,98 @@ UI_INJECT_TEMPLATE = r"""
     text-transform: uppercase;
     color: #9ca3af;
   }
-  .__page_break_line {
+  body.__paged_active > main.document {
+    position: fixed !important;
+    left: -99999px !important;
+    top: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+    zoom: 1 !important;
+  }
+  #__paged_view {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 28px;
+    padding: 4px 0 36px;
+    margin: 0 auto;
+    transform-origin: top center;
+  }
+  body.__paged_active #__paged_view {
+    display: flex;
+  }
+  .__page_sheet {
+    position: relative;
+    box-sizing: border-box;
+    background: #ffffff;
+    color: #111827;
+    box-shadow: 0 3px 16px rgba(15, 23, 42, 0.14);
+    border: 1px solid #d1d5db;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  body.__mat_dark .__page_sheet {
+    background: #141821;
+    color: #e5e7eb;
+    border-color: #2d3748;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+  }
+  .__page_viewport {
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+  }
+  .__page_clone {
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    zoom: 1 !important;
+  }
+  .__page_footer_num {
     position: absolute;
     left: 0;
     right: 0;
-    height: 0;
-    border-top: 1.5px dashed rgba(100, 116, 139, 0.55);
+    bottom: 18px;
+    text-align: center;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: #9ca3af;
     pointer-events: none;
     user-select: none;
-    z-index: 4;
   }
-  .__page_break_line span {
-    position: absolute;
-    right: 10px;
-    top: -9px;
-    background: #f1f5f9;
+  body.__mat_dark .__page_footer_num {
     color: #64748b;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 1px 6px;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    font-size: 9.5px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    line-height: 1.3;
+  }
+  @media print {
+    #__paged_view {
+      display: none !important;
+    }
+    body.__paged_active > main.document {
+      position: static !important;
+      left: auto !important;
+      visibility: visible !important;
+      pointer-events: auto !important;
+    }
   }
 
   /* Bottom-right selection & section word count HUD */
   #__wc_hud {
     position: fixed;
     bottom: 16px;
-    right: 350px;
-    z-index: 10001;
+    right: 16px;
+    z-index: 10003;
     background: #111827;
     color: #e5e7eb;
     border: 1px solid #374151;
@@ -1931,7 +1988,10 @@ UI_INJECT_TEMPLATE = r"""
     const prevZoom = currentZoom;
     currentZoom = Math.min(160, Math.max(60, pct));
     sessionStorage.setItem(ZOOM_KEY, String(currentZoom));
-    docMainEl.style.zoom = (currentZoom / 100).toFixed(2);
+    const isPaged = document.body.classList.contains("__show_page_breaks");
+    docMainEl.style.zoom = isPaged ? "1" : (currentZoom / 100).toFixed(2);
+    const pv = document.getElementById("__paged_view");
+    if (pv) pv.style.zoom = (currentZoom / 100).toFixed(2);
     zoomLabelEl.textContent = currentZoom + "%";
     if (animate && currentZoom !== prevZoom) {
       docMainEl.classList.remove("__anim_zoom_in", "__anim_zoom_out");
@@ -2044,7 +2104,7 @@ UI_INJECT_TEMPLATE = r"""
       const range = sel.getRangeAt(0);
       const ancestor = range.commonAncestorContainer;
       const ancestorEl = ancestor.nodeType === 1 ? ancestor : ancestor.parentElement;
-      if (ancestorEl && docMainEl.contains(ancestorEl)) {
+      if (ancestorEl && (docMainEl.contains(ancestorEl) || (pagedViewEl && pagedViewEl.contains(ancestorEl)))) {
         const selWords = countRangeWords(range);
         if (selWords > 0) {
           wcHudEl.classList.add("has-selection");
@@ -2066,6 +2126,15 @@ UI_INJECT_TEMPLATE = r"""
     }
     wcHudEl.classList.remove("has-selection");
     const totalWords = countWords(extractLiveText(docMainEl, ""));
+    const firstLimited = showPageBreaks ? docMainEl.querySelector("[data-word-max], [data-word-limit]") : null;
+    if (firstLimited) {
+      const info = getSectionLimitInfo(firstLimited);
+      if (info.max > 0) {
+        const cls = info.status === "over" ? "wc-over" : (info.status === "under" ? "wc-under" : "wc-ok");
+        wcHudEl.innerHTML = `${escapeHtml(info.label)}: <span class="${cls}">${info.n} / ${info.max}</span> &middot; Doc: <strong>${totalWords}</strong>`;
+        return;
+      }
+    }
     wcHudEl.innerHTML = `Document: <strong>${totalWords}</strong> words`;
   }
 
@@ -2161,8 +2230,15 @@ UI_INJECT_TEMPLATE = r"""
     const bodyOverrides = [fontRule, sizeRule, lineRule].filter(Boolean).join("\n  ");
     printStyleEl.textContent = `
 @page { size: ${printPrefs.paper}; margin: ${marginIn}; }
-body.__show_page_breaks main.document {
+body.__show_page_breaks > main.document {
   padding: ${marginIn} !important;
+  ${bodyOverrides}
+}
+body.__show_page_breaks main.document.__page_clone {
+  padding: 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
   ${bodyOverrides}
 }
 @media print {
@@ -2191,31 +2267,46 @@ body.__show_page_breaks main.document {
     pageSettingsBtn.setAttribute("aria-expanded", active ? "true" : "false");
   }
 
+  let pagedViewEl = document.getElementById("__paged_view");
+  if (!pagedViewEl) {
+    pagedViewEl = document.createElement("div");
+    pagedViewEl.id = "__paged_view";
+    docMainEl.parentNode.insertBefore(pagedViewEl, docMainEl.nextSibling);
+  }
+
   function renderPageBreaks() {
     docMainEl.querySelectorAll(".__page_gap, .__page_break_line").forEach((g) => g.remove());
+    pagedViewEl.innerHTML = "";
     document.body.classList.toggle("__show_page_breaks", showPageBreaks);
     pageBreaksBtn.classList.toggle("active", showPageBreaks);
     pageBreaksBtn.textContent = showPageBreaks ? "Pages: On" : "Pages: Off";
     applyPrintStyles();
     if (!showPageBreaks) {
+      document.body.classList.remove("__paged_active");
+      docMainEl.style.zoom = (currentZoom / 100).toFixed(2);
       setSettingsOpen(false);
       renderSectionWordLimits();
       return;
     }
 
-    const zoom = (currentZoom || 100) / 100;
+    // Measure exact unzoomed print layout on docMainEl (hidden off-flow once sheets render)
+    document.body.classList.add("__paged_active");
+    docMainEl.style.zoom = "1";
     const mainStyle = getComputedStyle(docMainEl);
-    const bodyBg = getComputedStyle(document.body).backgroundColor || "#f3f4f6";
-    const sheetBorderColor = mainStyle.borderLeftColor || "#d1d5db";
     const padTop = parseFloat(mainStyle.paddingTop) || printPrefs.margin * 96;
     const padBottom = parseFloat(mainStyle.paddingBottom) || printPrefs.margin * 96;
+    const padLeft = parseFloat(mainStyle.paddingLeft) || printPrefs.margin * 96;
+    const padRight = parseFloat(mainStyle.paddingRight) || printPrefs.margin * 96;
     const paper = PAPER_SIZES[printPrefs.paper] || PAPER_SIZES.letter;
     const sheetHeight = paper.h;
     const PAGE_CONTENT_H = Math.max(200, sheetHeight - padTop - padBottom);
+    const contentTop = docMainEl.getBoundingClientRect().top + padTop;
+    const contentBottom = docMainEl.getBoundingClientRect().bottom - padBottom;
+    const totalContentH = Math.max(1, contentBottom - contentTop);
 
     function rectOf(el) {
       const r = el.getBoundingClientRect();
-      return { top: r.top / zoom, bottom: r.bottom / zoom };
+      return { top: r.top - contentTop, bottom: r.bottom - contentTop };
     }
 
     function getLineBoxes(el) {
@@ -2226,7 +2317,7 @@ body.__show_page_breaks main.document {
           const p = node.parentElement;
           if (!p) return NodeFilter.FILTER_REJECT;
           const st = getComputedStyle(p);
-          if (st.display === "none" || st.visibility === "hidden") return NodeFilter.FILTER_REJECT;
+          if (st.display === "none") return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_ACCEPT;
         },
       });
@@ -2236,7 +2327,7 @@ body.__show_page_breaks main.document {
         range.selectNodeContents(node);
         for (const r of Array.from(range.getClientRects())) {
           if (r.height < 1 || r.width < 1) continue;
-          rects.push({ top: r.top / zoom, bottom: r.bottom / zoom });
+          rects.push({ top: r.top - contentTop, bottom: r.bottom - contentTop });
         }
       }
       if (!rects.length) return [];
@@ -2252,48 +2343,6 @@ body.__show_page_breaks main.document {
         }
       }
       return lines;
-    }
-
-    function insertBreakLineAt(absY, pageNum) {
-      const mainTop = docMainEl.getBoundingClientRect().top / zoom;
-      const line = document.createElement("div");
-      line.className = "__page_break_line";
-      line.setAttribute("role", "presentation");
-      line.style.top = `${Math.round(absY - mainTop)}px`;
-      line.dataset.page = String(pageNum);
-      line.innerHTML = `<span>Page ${pageNum}</span>`;
-      docMainEl.appendChild(line);
-      return line;
-    }
-
-    function insertGapBefore(targetEl, pageNum, extraTopSpace) {
-      const parentEl = targetEl.parentNode;
-      const isList = parentEl && (parentEl.tagName === "UL" || parentEl.tagName === "OL");
-      const gap = document.createElement(isList ? "li" : "div");
-      gap.className = "__page_gap";
-      gap.setAttribute("role", "presentation");
-
-      const mainRect = docMainEl.getBoundingClientRect();
-      const parentRect = parentEl.getBoundingClientRect();
-      const pStyle = getComputedStyle(parentEl);
-      const pPadL = parseFloat(pStyle.paddingLeft) || 0;
-      const pPadR = parseFloat(pStyle.paddingRight) || 0;
-      const pBorderL = parseFloat(pStyle.borderLeftWidth) || 0;
-      const pBorderR = parseFloat(pStyle.borderRightWidth) || 0;
-
-      const contentLeftOffset = (parentRect.left - mainRect.left) / zoom + pBorderL + pPadL;
-      const contentRightOffset = (mainRect.right - parentRect.right) / zoom + pBorderR + pPadR;
-
-      gap.style.marginLeft = `-${Math.ceil(contentLeftOffset) + 2}px`;
-      gap.style.marginRight = `-${Math.ceil(contentRightOffset) + 2}px`;
-      gap.style.marginTop = `${Math.max(padBottom, Math.round(extraTopSpace))}px`;
-      gap.style.marginBottom = `${Math.max(24, Math.round(padTop))}px`;
-      gap.style.background = bodyBg;
-      gap.style.borderTopColor = sheetBorderColor;
-      gap.style.borderBottomColor = sheetBorderColor;
-      gap.innerHTML = `<span>Page ${pageNum}</span>`;
-      parentEl.insertBefore(gap, targetEl);
-      return gap;
     }
 
     function isKeepWithNext(el) {
@@ -2337,22 +2386,21 @@ body.__show_page_breaks main.document {
     }
     collectBlocks(docMainEl);
 
-    let pageNum = 1;
+    // Compute exact slice boundaries [startY, endY] relative to contentTop
+    const slices = [];
+    let sliceStartY = 0;
     let pageStartY = null;
     let lastBottomY = null;
     let pageBlocks = [];
-    const breakLines = [];
 
     for (const blk of blocks) {
       if (blk.matches("hr.page-break")) {
         if (pageBlocks.length > 0) {
-          const used = Math.max(0, lastBottomY - pageStartY);
-          const extraTop = Math.max(padBottom, PAGE_CONTENT_H - used + padBottom);
-          pageNum += 1;
-          insertGapBefore(blk, pageNum, extraTop);
+          slices.push({ startY: sliceStartY, endY: Math.max(sliceStartY + 1, lastBottomY) });
           pageStartY = null;
           lastBottomY = null;
           pageBlocks = [];
+          sliceStartY = null;
         }
         continue;
       }
@@ -2360,6 +2408,7 @@ body.__show_page_breaks main.document {
       const r = rectOf(blk);
       if (pageStartY === null) {
         pageStartY = r.top;
+        if (sliceStartY === null) sliceStartY = r.top;
         lastBottomY = r.bottom;
         pageBlocks = [blk];
         continue;
@@ -2371,10 +2420,6 @@ body.__show_page_breaks main.document {
         continue;
       }
 
-      // Block crosses the bottom of the current page.
-      // Match real browser pagination: split tall text blocks between lines
-      // (respecting orphans/widows >= 2) using overlay guide lines instead of
-      // shoving the entire paragraph onto the next page.
       const st = getComputedStyle(blk);
       const keepTogether =
         /^H[1-6]$/.test(blk.tagName) ||
@@ -2388,7 +2433,6 @@ body.__show_page_breaks main.document {
         let lineIdx = 0;
         let didSplit = false;
         while (lineIdx < lines.length) {
-          // Find first line that exceeds the current page boundary
           let overflowIdx = -1;
           for (let i = lineIdx; i < lines.length; i++) {
             if (lines[i].bottom - pageStartY > PAGE_CONTENT_H) {
@@ -2398,21 +2442,20 @@ body.__show_page_breaks main.document {
           }
           if (overflowIdx === -1) break;
 
-          // Respect orphans (min 2 lines at bottom) & widows (min 2 lines at top)
           let splitAt = overflowIdx;
           const remaining = lines.length - splitAt;
           if (splitAt - lineIdx >= 2 && remaining === 1 && splitAt - lineIdx > 2) {
             splitAt -= 1;
           }
           if (splitAt - lineIdx < 2) {
-            if (!didSplit) break; // fewer than 2 lines fit on this page -> move block
+            if (!didSplit) break;
             splitAt = overflowIdx;
           }
-
           if (splitAt === 0 && !didSplit) break;
+
           const breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2;
-          pageNum += 1;
-          breakLines.push(insertBreakLineAt(breakY, pageNum));
+          slices.push({ startY: sliceStartY, endY: breakY });
+          sliceStartY = breakY;
           pageStartY = lines[splitAt].top;
           lineIdx = splitAt;
           didSplit = true;
@@ -2424,8 +2467,6 @@ body.__show_page_breaks main.document {
         }
       }
 
-      // Atomic / short / heading-only break: place line before the block
-      // (pulling any trailing keep-with-next headings with it).
       const pulled = [];
       while (pageBlocks.length > 1 && pulled.length < 3 && isKeepWithNext(pageBlocks[pageBlocks.length - 1])) {
         pulled.unshift(pageBlocks.pop());
@@ -2433,22 +2474,58 @@ body.__show_page_breaks main.document {
       const breakTarget = pulled.length ? pulled[0] : blk;
       const prevEndEl = pageBlocks[pageBlocks.length - 1];
       const breakY = (rectOf(prevEndEl).bottom + rectOf(breakTarget).top) / 2;
-      pageNum += 1;
-      breakLines.push(insertBreakLineAt(breakY, pageNum));
+      slices.push({ startY: sliceStartY, endY: breakY });
+      sliceStartY = breakY;
       pageStartY = rectOf(breakTarget).top;
       lastBottomY = r.bottom;
       pageBlocks = [...pulled, blk];
     }
 
-    // Label each overlay line with total page count ("Page 2 / 4")
-    if (pageNum > 1) {
-      for (const line of breakLines) {
-        const sp = line.querySelector("span");
-        if (sp) sp.textContent = `Page ${line.dataset.page} / ${pageNum}`;
-      }
+    if (sliceStartY !== null && totalContentH > sliceStartY) {
+      slices.push({ startY: sliceStartY, endY: totalContentH });
+    }
+    if (!slices.length) {
+      slices.push({ startY: 0, endY: totalContentH });
     }
 
+    // Build real separated paper sheets matching exact print size & margins
+    const baseClone = docMainEl.cloneNode(true);
+    baseClone.removeAttribute("id");
+    baseClone.querySelectorAll(".__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line, hr.page-break").forEach((n) => n.remove());
+
+    pagedViewEl.style.zoom = (currentZoom / 100).toFixed(2);
+    slices.forEach((sl, idx) => {
+      const sheet = document.createElement("div");
+      sheet.className = "__page_sheet";
+      sheet.style.width = `${paper.w}px`;
+      sheet.style.height = `${paper.h}px`;
+      sheet.style.padding = `${padTop}px ${padRight}px ${padBottom}px ${padLeft}px`;
+
+      const vp = document.createElement("div");
+      vp.className = "__page_viewport";
+      vp.style.height = `${Math.min(PAGE_CONTENT_H + 8, Math.max(1, sl.endY - sl.startY))}px`;
+
+      const clone = baseClone.cloneNode(true);
+      clone.className = (clone.className ? clone.className + " " : "") + "__page_clone";
+      clone.style.transform = `translateY(-${sl.startY}px)`;
+      clone.style.padding = "0";
+      clone.style.margin = "0";
+      clone.style.width = "100%";
+      clone.style.minWidth = "0";
+      clone.style.maxWidth = "none";
+
+      const footer = document.createElement("div");
+      footer.className = "__page_footer_num";
+      footer.textContent = `Page ${idx + 1} / ${slices.length}`;
+
+      vp.appendChild(clone);
+      sheet.appendChild(vp);
+      sheet.appendChild(footer);
+      pagedViewEl.appendChild(sheet);
+    });
+
     renderSectionWordLimits();
+    if (typeof updateWcHud === "function") updateWcHud();
   }
 
   pageBreaksBtn.addEventListener("click", () => {
