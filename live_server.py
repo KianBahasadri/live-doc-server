@@ -97,17 +97,17 @@ UI_INJECT_TEMPLATE = r"""
   }
   body {
     padding-top: 66px !important;
-    padding-left: 238px !important;
-    padding-right: 386px !important;
+    padding-left: 234px !important;
+    padding-right: 382px !important;
   }
   body.__ui_ready {
     transition: padding-left 0.42s var(--__spring_soft), padding-right 0.42s var(--__spring_soft);
   }
   body.__history_collapsed {
-    padding-left: 16px !important;
+    padding-left: 12px !important;
   }
   body.__comments_collapsed {
-    padding-right: 68px !important;
+    padding-right: 52px !important;
   }
   #__top_tabs {
     position: fixed;
@@ -2009,15 +2009,14 @@ UI_INJECT_TEMPLATE = r"""
   switchTab(sessionStorage.getItem(TAB_KEY) || "work", false);
 
   function computePagedZoom() {
-    const bs = getComputedStyle(document.body);
-    const padL = parseFloat(bs.paddingLeft) || 0;
-    const padR = parseFloat(bs.paddingRight) || 0;
+    const leftEdge = document.body.classList.contains("__history_collapsed") ? 0 : 230;
+    const rightEdge = document.body.classList.contains("__comments_collapsed") ? 0 : 340;
     let paperW = 816;
     if (typeof PAPER_SIZES !== "undefined" && typeof printPrefs !== "undefined" && PAPER_SIZES[printPrefs.paper]) {
       paperW = PAPER_SIZES[printPrefs.paper].w;
     }
     const needed = paperW + 46;
-    const avail = Math.max(240, window.innerWidth - padL - padR);
+    const avail = Math.max(240, window.innerWidth - leftEdge - rightEdge - 8);
     const fit = avail < needed ? Math.max(0.45, avail / needed) : 1;
     return Math.min(currentZoom / 100, fit);
   }
@@ -2492,7 +2491,7 @@ body.__show_page_breaks main.document.__page_clone {
           }
           if (splitAt === 0 && !didSplit) break;
 
-          const breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2;
+          const breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2 + 0.5;
           slices.push({ startY: sliceStartY, endY: breakY });
           sliceStartY = breakY;
           pageStartY = lines[splitAt].top;
