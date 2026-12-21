@@ -204,7 +204,7 @@ UI_INJECT_TEMPLATE = r"""
     background: #0b1120;
   }
   #__mat_dark_btn {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: 5px;
     margin-left: auto;
@@ -227,9 +227,6 @@ UI_INJECT_TEMPLATE = r"""
     color: #f8fafc;
     background: #334155;
   }
-  body.__viewing_material #__mat_dark_btn {
-    display: inline-flex;
-  }
   body.__mat_dark #__mat_dark_btn {
     background: #e2e8f0;
     color: #0f172a;
@@ -237,6 +234,79 @@ UI_INJECT_TEMPLATE = r"""
   }
   body.__mat_dark #__mat_dark_btn:hover {
     background: #f8fafc;
+  }
+  html.__mat_dark {
+    color-scheme: dark;
+  }
+  body.__mat_dark {
+    --bg: #0b1120;
+    --paper: #141821;
+    --text: #e5e7eb;
+    --muted: #94a3b8;
+    --border: #2d3748;
+    background: #0b1120 !important;
+    color: #e5e7eb !important;
+  }
+  body.__mat_dark main.document {
+    background: #141821 !important;
+    color: #e5e7eb !important;
+    border-color: #2d3748 !important;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5) !important;
+  }
+  body.__mat_dark main.document h1,
+  body.__mat_dark main.document h2,
+  body.__mat_dark main.document h3,
+  body.__mat_dark main.document h4,
+  body.__mat_dark main.document strong {
+    color: #f1f5f9 !important;
+  }
+  body.__mat_dark main.document a {
+    color: #60a5fa !important;
+  }
+  body.__mat_dark main.document code,
+  body.__mat_dark main.document pre {
+    background: #1e293b;
+    color: #e2e8f0;
+    border-radius: 3px;
+  }
+  body.__mat_dark main.document section {
+    border-color: #2d3748 !important;
+  }
+  body.__mat_dark ins.__diff_add {
+    background: rgba(34, 197, 94, 0.22);
+    color: #bbf7d0;
+  }
+  body.__mat_dark del.__diff_del {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fecaca;
+  }
+  body.__mat_dark mark.__comment_hl {
+    background: rgba(250, 204, 21, 0.22);
+    border-bottom-color: #facc15;
+  }
+  body.__mat_dark mark.__comment_hl.author-agent {
+    background: rgba(96, 165, 250, 0.22);
+    border-bottom-color: #60a5fa;
+  }
+  body.__mat_dark mark.__comment_hl.author-user {
+    background: rgba(192, 132, 252, 0.22);
+    border-bottom-color: #c084fc;
+  }
+  body.__mat_dark .__page_break_line {
+    border-top-color: rgba(148, 163, 184, 0.45);
+  }
+  body.__mat_dark .__page_break_line span {
+    background: #1e293b;
+    color: #cbd5e1;
+    border-color: #334155;
+  }
+  body.__mat_dark .__section_wc_badge {
+    background: #1e293b;
+    color: #cbd5e1;
+    border-color: #334155;
+  }
+  body.__mat_dark .__section_wc_bracket {
+    border-color: #475569;
   }
   #__material_viewer iframe.__mat_frame.active {
     display: block;
@@ -1196,13 +1266,39 @@ UI_INJECT_TEMPLATE = r"""
     }
   }
   @media print {
-    body {
+    html, html.__mat_dark {
+      color-scheme: light !important;
+    }
+    body, body.__mat_dark {
+      --bg: #ffffff;
+      --paper: #ffffff;
+      --text: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      background: #ffffff !important;
+      color: #111827 !important;
       padding-top: 0 !important;
       padding-left: 0 !important;
       padding-right: 0 !important;
     }
-    main.document {
+    main.document, body.__mat_dark main.document {
+      background: #ffffff !important;
+      color: #111827 !important;
+      box-shadow: none !important;
+      border: none !important;
       zoom: 1 !important;
+    }
+    body.__mat_dark main.document h1,
+    body.__mat_dark main.document h2,
+    body.__mat_dark main.document h3,
+    body.__mat_dark main.document h4,
+    body.__mat_dark main.document strong {
+      color: #111827 !important;
+    }
+    body.__mat_dark main.document code,
+    body.__mat_dark main.document pre {
+      background: transparent !important;
+      color: inherit !important;
     }
     #__top_tabs,
     #__material_viewer,
@@ -1240,7 +1336,7 @@ UI_INJECT_TEMPLATE = r"""
   <div id="__tab_indicator"></div>
   <button type="button" class="top-tab active" data-tab="work">My Work</button>
   __TOP_TAB_BUTTONS__
-  <button type="button" id="__mat_dark_btn" title="Toggle dark theme for materials" aria-pressed="false">&#9680; Dark</button>
+  <button type="button" id="__mat_dark_btn" title="Toggle dark theme" aria-pressed="false">&#9680; Dark</button>
 </nav>
 
 <div id="__material_viewer"></div>
@@ -1798,20 +1894,22 @@ UI_INJECT_TEMPLATE = r"""
 
   const MAT_DARK_KEY = "live_mat_dark";
   const matDarkBtn = document.getElementById("__mat_dark_btn");
-  function applyMatDark(on) {
+  function applyMatDark(on, skipRelayout) {
+    document.documentElement.classList.toggle("__mat_dark", !!on);
     document.body.classList.toggle("__mat_dark", !!on);
     if (matDarkBtn) {
       matDarkBtn.setAttribute("aria-pressed", on ? "true" : "false");
       matDarkBtn.innerHTML = on ? "&#9728; Light" : "&#9680; Dark";
-      matDarkBtn.title = on ? "Switch materials to light theme" : "Switch materials to dark theme";
+      matDarkBtn.title = on ? "Switch to light theme" : "Switch to dark theme";
     }
     Object.values(materialFrames).forEach((f) => {
       try {
         f.contentWindow && f.contentWindow.postMessage({ type: "live-mat-dark", dark: !!on }, window.location.origin);
       } catch (e) {}
     });
+    if (!skipRelayout && typeof renderPageBreaks === "function") renderPageBreaks();
   }
-  applyMatDark(localStorage.getItem(MAT_DARK_KEY) === "1");
+  applyMatDark(localStorage.getItem(MAT_DARK_KEY) === "1", true);
   if (matDarkBtn) {
     matDarkBtn.addEventListener("click", () => {
       const next = !document.body.classList.contains("__mat_dark");
