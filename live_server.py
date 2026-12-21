@@ -289,7 +289,7 @@ UI_INJECT_TEMPLATE = r"""
     transform: translateX(-22px) scale(0.82);
   }
   #__reopen_comments_btn {
-    top: 184px;
+    top: 162px;
     right: 14px;
     transform: translateX(22px) scale(0.82);
   }
@@ -788,25 +788,23 @@ UI_INJECT_TEMPLATE = r"""
     color: #9ca3af;
     border: 1px solid #374151;
     border-radius: 8px;
-    padding: 4px 6px 3px;
+    padding: 3px 4px 3px 9px;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
     user-select: none;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
-    gap: 1px;
+    gap: 5px;
   }
   body.__ui_ready #__export_controls {
     transition: right 0.42s var(--__spring);
   }
   #__export_controls .__export_label {
-    font-size: 9.5px;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    font-size: 11px;
+    font-weight: 500;
     color: #9ca3af;
-    line-height: 1.1;
+    line-height: 1;
     pointer-events: none;
   }
   #__export_controls .__export_row {
@@ -819,11 +817,11 @@ UI_INJECT_TEMPLATE = r"""
     color: #e5e7eb;
     border: none;
     border-radius: 5px;
-    padding: 3px 8px;
+    padding: 4px 6px;
     font-size: 11.5px;
-    font-weight: 500;
+    font-weight: 600;
     cursor: pointer;
-    line-height: 1.1;
+    line-height: 1;
     transition: background 0.15s ease, color 0.15s ease, transform 0.2s var(--__spring_snappy);
   }
   #__export_controls button:hover {
