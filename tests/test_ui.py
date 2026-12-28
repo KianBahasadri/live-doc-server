@@ -563,7 +563,12 @@ class TestLiveServerUI(LiveServerTestBase):
                             return { dlgOpen, confirmRadius };
                         })()"""
                     )
-                    time.sleep(0.8)
+                    cdp.wait_until(
+                        lambda: cdp.eval_json(
+                            "Boolean(document.querySelector('#__dg_toast_container .__dg_toast')?.textContent.includes('Comment deleted'))"
+                        ),
+                        "Comment deleted toast",
+                    )
                     toast_res = cdp.eval_json(
                         """(() => {
                             const toast = document.querySelector('#__dg_toast_container .__dg_toast');

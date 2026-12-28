@@ -192,6 +192,10 @@ UI_INJECT_TEMPLATE = r"""
   html, body {
     overflow-x: hidden !important;
   }
+  html:has(body.__zoom_overflow),
+  body.__zoom_overflow {
+    overflow-x: auto !important;
+  }
 
   body {
     background: var(--__dg-canvas) !important;
@@ -1810,8 +1814,8 @@ UI_INJECT_TEMPLATE = r"""
   }
   @media screen {
     body:not(.__show_page_breaks) > main.document {
-      padding-left: 2.25rem !important;
-      padding-right: 2.25rem !important;
+      padding-left: calc(2.25rem / var(--__doc_zoom, 1)) !important;
+      padding-right: calc(2.25rem / var(--__doc_zoom, 1)) !important;
       font-family: var(--__dg-ui) !important;
       font-size: 12pt !important;
       line-height: 1.6 !important;
@@ -1886,7 +1890,6 @@ UI_INJECT_TEMPLATE = r"""
     border: none !important;
     box-shadow: none !important;
     background: transparent !important;
-    zoom: 1 !important;
   }
   .__page_footer_num {
     position: absolute;
@@ -2994,6 +2997,7 @@ __PROJECT_BAR_HTML__
   const MATERIALS = __MATERIALS_JSON__;
   let currentFilter = sessionStorage.getItem(FILTER_KEY) || "open";
   let pendingQuote = "";
+  let pendingOccurrence = null;
 
   function escapeHtml(s) {
     return String(s || "")
@@ -3292,9 +3296,26 @@ __PROJECT_BAR_HTML__
     const { norm: normDoc, map } = normalizeWithMap(full);
     const { norm: normQuery } = normalizeWithMap(target.trim());
     if (!normQuery) return false;
-    let idx = normDoc.indexOf(normQuery);
-    if (idx === -1) idx = normDoc.toLowerCase().indexOf(normQuery.toLowerCase());
-    if (idx === -1) return false;
+    let haystack = normDoc;
+    let needle = normQuery;
+    let matches = [];
+    let pos = 0;
+    while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+      matches.push(pos);
+      pos += Math.max(1, needle.length);
+    }
+    if (!matches.length) {
+      haystack = normDoc.toLowerCase();
+      needle = normQuery.toLowerCase();
+      pos = 0;
+      while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+        matches.push(pos);
+        pos += Math.max(1, needle.length);
+      }
+    }
+    if (!matches.length) return false;
+    const desiredOcc = Number.isInteger(comment.occurrence) && comment.occurrence >= 0 ? comment.occurrence : 0;
+    const idx = desiredOcc < matches.length ? matches[desiredOcc] : matches[0];
     const rawStart = map[idx];
     const rawEnd = (idx + normQuery.length < map.length) ? map[idx + normQuery.length] : full.length;
     const slices = [];
@@ -3325,14 +3346,34 @@ __PROJECT_BAR_HTML__
     document.querySelectorAll(".c-card.active").forEach((el) => el.classList.remove("active"));
     document.querySelectorAll("mark.__comment_hl.active").forEach((el) => el.classList.remove("active"));
     const card = document.querySelector(`.c-card[data-comment-id="${CSS.escape(id)}"]`);
-    const marks = document.querySelectorAll(`mark.__comment_hl[data-comment-id="${CSS.escape(id)}"]`);
     if (card) {
       card.classList.add("active");
       if (scrollCard) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
+    const isPaged = document.body.classList.contains("__paged_active");
+    const pv = document.getElementById("__paged_view");
+    let marks = [];
+    let scrollTarget = null;
+    if (isPaged && pv) {
+      marks = Array.from(pv.querySelectorAll(`mark.__comment_hl[data-comment-id="${CSS.escape(id)}"]`));
+      for (const m of marks) {
+        const vp = m.closest(".__page_viewport");
+        if (!vp) continue;
+        const mr = m.getBoundingClientRect();
+        const vr = vp.getBoundingClientRect();
+        if (mr.bottom > vr.top + 1 && mr.top < vr.bottom - 1) {
+          scrollTarget = m;
+          break;
+        }
+      }
+      if (!scrollTarget && marks.length) scrollTarget = marks[0];
+    } else {
+      marks = Array.from(document.querySelectorAll(`mark.__comment_hl[data-comment-id="${CSS.escape(id)}"]`));
+      if (marks.length) scrollTarget = marks[0];
+    }
     if (marks.length) {
       marks.forEach((m) => m.classList.add("active"));
-      if (scrollDoc) marks[0].scrollIntoView({ behavior: "smooth", block: "center" });
+      if (scrollDoc && scrollTarget) scrollTarget.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }
 
@@ -3380,6 +3421,9 @@ __PROJECT_BAR_HTML__
     });
 
     for (const c of visible) highlightQuoteInMain(c);
+    if (document.body.classList.contains("__show_page_breaks") && typeof renderPageBreaks === "function") {
+      try { renderPageBreaks(); } catch (e) {}
+    }
 
     if (!visible.length) {
       listEl.innerHTML = `<div class="c-empty">No ${currentFilter} comments.</div>`;
@@ -3563,8 +3607,9 @@ __PROJECT_BAR_HTML__
   const newErrEl = document.getElementById("__new_comment_error");
   const selBtn = document.getElementById("__selection_comment_btn");
 
-  function openNewComment(quote) {
+  function openNewComment(quote, occurrence) {
     pendingQuote = (quote || "").trim();
+    pendingOccurrence = Number.isInteger(occurrence) && occurrence >= 0 ? occurrence : null;
     if (pendingQuote) {
       newQuoteEl.textContent = `\u201c${pendingQuote}\u201d`;
       newQuoteEl.style.display = "block";
@@ -3582,6 +3627,7 @@ __PROJECT_BAR_HTML__
   document.getElementById("__new_comment_cancel").addEventListener("click", () => {
     newBox.style.display = "none";
     pendingQuote = "";
+    pendingOccurrence = null;
   });
   document.getElementById("__new_comment_submit").addEventListener("click", async () => {
     const content = newTextEl.value.trim();
@@ -3593,21 +3639,26 @@ __PROJECT_BAR_HTML__
     }
     if (!pendingQuote) return;
     const author = newAuthorEl.value.trim() || DEFAULT_AUTHOR;
+    const payload = {
+      author,
+      role: author.toLowerCase() === DEFAULT_AUTHOR.toLowerCase() ? "user" : "reviewer",
+      quote: pendingQuote,
+      anchor: pendingQuote,
+      content,
+    };
+    if (Number.isInteger(pendingOccurrence) && pendingOccurrence >= 0) {
+      payload.occurrence = pendingOccurrence;
+    }
     const resp = await fetch(`${API_BASE}/__comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        author,
-        role: author.toLowerCase() === DEFAULT_AUTHOR.toLowerCase() ? "user" : "reviewer",
-        quote: pendingQuote,
-        anchor: pendingQuote,
-        content,
-      }),
+      body: JSON.stringify(payload),
     });
     if (resp.ok) {
       COMMENTS = await resp.json();
       newBox.style.display = "none";
       pendingQuote = "";
+      pendingOccurrence = null;
       if (currentFilter === "resolved") currentFilter = "open";
       renderComments();
       queueToastAcrossReload("Comment posted", "good");
@@ -3630,9 +3681,14 @@ __PROJECT_BAR_HTML__
     }
     const sel = window.getSelection();
     const text = sel ? sel.toString().trim() : "";
-    const main = document.querySelector("main") || document.body;
-    if (text.length >= 2 && sel.rangeCount > 0 && main.contains(sel.getRangeAt(0).commonAncestorContainer)) {
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const main = document.querySelector("body > main.document") || document.querySelector("main") || document.body;
+    const pv = document.getElementById("__paged_view");
+    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    const anc = range ? range.commonAncestorContainer : null;
+    const inMain = anc && main.contains(anc);
+    const inPaged = anc && pv && pv.contains(anc);
+    if (text.length >= 2 && range && (inMain || inPaged)) {
+      const rect = range.getBoundingClientRect();
       const minLeft = document.body.classList.contains("__history_collapsed") || window.innerWidth <= 900 ? 16 : 244;
       const maxRight = document.body.classList.contains("__comments_collapsed") ? window.innerWidth - 120 : window.innerWidth - 460;
       const chromeH = (document.getElementById("__project_bar")?.offsetHeight || 0) + (document.getElementById("__top_tabs")?.offsetHeight || 48);
@@ -3640,6 +3696,43 @@ __PROJECT_BAR_HTML__
       selBtn.style.top = Math.max(chromeH + 6, rect.top - 40) + "px";
       selBtn.style.display = "inline-flex";
       selBtn.dataset.quote = text;
+      let occ = 0;
+      try {
+        const cloneRoot = (inPaged && anc.nodeType === 1 ? anc.closest(".__page_clone") : null)
+          || (inPaged && anc.parentElement ? anc.parentElement.closest(".__page_clone") : null)
+          || main;
+        const preRange = document.createRange();
+        preRange.selectNodeContents(cloneRoot);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        const walker = document.createTreeWalker(cloneRoot, NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+            if (node.parentElement && node.parentElement.closest("del.__diff_del")) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+          },
+        });
+        let prefixRaw = "";
+        let n;
+        while ((n = walker.nextNode())) {
+          if (n === range.startContainer) {
+            prefixRaw += n.nodeValue.slice(0, range.startOffset);
+            break;
+          }
+          if (range.startContainer.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) {
+            prefixRaw += n.nodeValue;
+          }
+        }
+        const { norm: normPre } = normalizeWithMap(prefixRaw);
+        const { norm: normQ } = normalizeWithMap(text);
+        if (normQ) {
+          let p = 0;
+          while ((p = normPre.indexOf(normQ, p)) !== -1) {
+            occ += 1;
+            p += Math.max(1, normQ.length);
+          }
+        }
+      } catch (err) {}
+      selBtn.dataset.occurrence = String(occ);
     } else {
       selBtn.style.display = "none";
     }
@@ -3648,7 +3741,8 @@ __PROJECT_BAR_HTML__
   selBtn.addEventListener("mousedown", (e) => e.preventDefault());
   selBtn.addEventListener("click", () => {
     if (document.body.classList.contains("__comments_collapsed")) setCommentsCollapsed(false);
-    openNewComment(selBtn.dataset.quote || "");
+    const parsedOcc = parseInt(selBtn.dataset.occurrence || "0", 10);
+    openNewComment(selBtn.dataset.quote || "", Number.isNaN(parsedOcc) ? 0 : parsedOcc);
   });
 
   // Project Switcher Bar & Hover Resource Preview (multi-project mode)
@@ -4015,6 +4109,7 @@ __PROJECT_BAR_HTML__
     }
     applyTwoColState();
     syncZoomControlsDisplay();
+    syncZoomOverflow(document.body.classList.contains("__show_page_breaks"), computePagedZoom());
   }
 
   topTablistEl.addEventListener("click", (e) => {
@@ -4111,29 +4206,55 @@ __PROJECT_BAR_HTML__
     switchTab(sessionStorage.getItem(TAB_KEY) || "work");
   }
 
+  function getActivePaperWidth() {
+    try {
+      if (typeof PAPER_SIZES !== "undefined" && typeof printPrefs !== "undefined" && PAPER_SIZES[printPrefs.paper]) {
+        return PAPER_SIZES[printPrefs.paper].w;
+      }
+    } catch (e) {}
+    return 816;
+  }
+
   function computePagedZoom() {
     const leftEdge = document.body.classList.contains("__history_collapsed") || window.innerWidth <= 900 ? 0 : 230;
     const rightEdge = document.body.classList.contains("__comments_collapsed") ? 0 : 340;
-    let paperW = 816;
-    if (typeof PAPER_SIZES !== "undefined" && typeof printPrefs !== "undefined" && PAPER_SIZES[printPrefs.paper]) {
-      paperW = PAPER_SIZES[printPrefs.paper].w;
-    }
+    const paperW = getActivePaperWidth();
     const needed = paperW + 46;
     const avail = Math.max(240, window.innerWidth - leftEdge - rightEdge - 8);
     const fit = avail < needed ? Math.max(0.45, avail / needed) : 1;
-    return Math.min(currentZoom / 100, fit);
+    return fit * (currentZoom / 100);
+  }
+
+  function syncZoomOverflow(isPaged, pz) {
+    if (!isPaged || document.body.classList.contains("__viewing_material")) {
+      document.body.classList.remove("__zoom_overflow");
+      return;
+    }
+    const leftEdge = document.body.classList.contains("__history_collapsed") || window.innerWidth <= 900 ? 0 : 230;
+    const rightEdge = document.body.classList.contains("__comments_collapsed") ? 0 : 340;
+    const paperW = getActivePaperWidth();
+    const avail = Math.max(240, window.innerWidth - leftEdge - rightEdge - 8);
+    document.body.classList.toggle("__zoom_overflow", pz * (paperW + 46) > avail + 1);
   }
 
   function applyZoom(pct) {
     currentZoom = Math.min(160, Math.max(60, pct));
     sessionStorage.setItem(ZOOM_KEY, String(currentZoom));
     const isPaged = document.body.classList.contains("__show_page_breaks");
-    docMainEl.style.zoom = (isPaged || currentZoom === 100) ? "" : (currentZoom / 100).toFixed(2);
+    if (isPaged || currentZoom === 100) {
+      docMainEl.style.zoom = "";
+      docMainEl.style.removeProperty("--__doc_zoom");
+    } else {
+      const zStr = (currentZoom / 100).toFixed(2);
+      docMainEl.style.zoom = zStr;
+      docMainEl.style.setProperty("--__doc_zoom", zStr);
+    }
     const pv = document.getElementById("__paged_view");
+    const pz = computePagedZoom();
     if (pv) {
-      const pz = computePagedZoom();
       pv.style.zoom = Math.abs(pz - 1) < 0.002 ? "" : pz.toFixed(3);
     }
+    syncZoomOverflow(isPaged, pz);
     if (!isViewingNonPdfMaterial()) zoomLabelEl.textContent = currentZoom + "%";
   }
 
@@ -4573,12 +4694,21 @@ body.__show_page_breaks main.document.__page_clone {
     applyPrintStyles();
     if (!showPageBreaks) {
       document.body.classList.remove("__paged_active");
-      docMainEl.style.zoom = currentZoom === 100 ? "" : (currentZoom / 100).toFixed(2);
+      document.body.classList.remove("__zoom_overflow");
+      if (currentZoom === 100) {
+        docMainEl.style.zoom = "";
+        docMainEl.style.removeProperty("--__doc_zoom");
+      } else {
+        const zStr = (currentZoom / 100).toFixed(2);
+        docMainEl.style.zoom = zStr;
+        docMainEl.style.setProperty("--__doc_zoom", zStr);
+      }
       setSettingsOpen(false);
       void docMainEl.offsetHeight;
       renderSectionWordLimits();
       requestAnimationFrame(() => { if (!showPageBreaks) renderSectionWordLimits(); });
       updateSelectionWordCount();
+      window.__liveDocRelayoutSeq = (window.__liveDocRelayoutSeq || 0) + 1;
       return;
     }
 
@@ -4862,6 +4992,7 @@ body.__show_page_breaks main.document.__page_clone {
 
     const pz = computePagedZoom();
     pagedViewEl.style.zoom = Math.abs(pz - 1) < 0.002 ? "" : pz.toFixed(3);
+    syncZoomOverflow(true, pz);
     const sheetEls = [];
     slices.forEach((sl, idx) => {
       const sheet = document.createElement("div");
@@ -4880,6 +5011,7 @@ body.__show_page_breaks main.document.__page_clone {
       clone.style.width = "100%";
       clone.style.minWidth = "0";
       clone.style.maxWidth = "none";
+      clone.style.zoom = "";
       const footer = document.createElement("div");
       footer.className = "__page_footer_num";
       footer.textContent = `Page ${idx + 1} / ${slices.length}`;
@@ -4933,6 +5065,7 @@ body.__show_page_breaks main.document.__page_clone {
     });
 
     updateSelectionWordCount();
+    window.__liveDocRelayoutSeq = (window.__liveDocRelayoutSeq || 0) + 1;
   }
 
   function onPrefChange() {
@@ -5091,11 +5224,15 @@ body.__show_page_breaks main.document.__page_clone {
   const reopenCommBtn = document.getElementById("__reopen_comments_btn");
 
   let paneRelayoutTimer = null;
+  window.__liveDocPaneRelayoutPending = false;
   function schedulePaneRelayout() {
     if (paneRelayoutTimer) clearTimeout(paneRelayoutTimer);
+    window.__liveDocPaneRelayoutPending = true;
     paneRelayoutTimer = setTimeout(() => {
+      paneRelayoutTimer = null;
       renderSectionWordLimits();
       renderPageBreaks();
+      window.__liveDocPaneRelayoutPending = false;
     }, 180);
   }
   function setHistoryCollapsed(collapsed, skipRender) {
@@ -5347,15 +5484,35 @@ body.__show_page_breaks main.document.__page_clone {
   Array.from(docMainEl.querySelectorAll("ins.__diff_add, del.__diff_del")).forEach((el) => {
     const prev = diffHunks[diffHunks.length - 1];
     if (prev && prev.parentElement === el.parentElement && Math.abs(el.getBoundingClientRect().top - prev.getBoundingClientRect().top) < 28) return;
+    el.dataset.diffIdx = String(diffHunks.length);
     diffHunks.push(el);
   });
+  if (showPageBreaks && diffHunks.length) renderPageBreaks();
   let activeDiffIdx = 0;
 
   function jumpToDiff(idx, smooth) {
     if (!diffHunks.length) return;
     activeDiffIdx = ((idx % diffHunks.length) + diffHunks.length) % diffHunks.length;
-    const target = diffHunks[activeDiffIdx];
-    docMainEl.querySelectorAll(".__diff_focus").forEach((n) => n.classList.remove("__diff_focus"));
+    document.querySelectorAll(".__diff_focus").forEach((n) => n.classList.remove("__diff_focus"));
+    let target = diffHunks[activeDiffIdx];
+    const isPaged = document.body.classList.contains("__paged_active");
+    const pv = document.getElementById("__paged_view");
+    if (isPaged && pv) {
+      const clones = Array.from(pv.querySelectorAll(`[data-diff-idx="${activeDiffIdx}"]`));
+      let visTarget = null;
+      for (const c of clones) {
+        const vp = c.closest(".__page_viewport");
+        if (!vp) continue;
+        const cr = c.getBoundingClientRect();
+        const vr = vp.getBoundingClientRect();
+        if (cr.bottom > vr.top + 1 && cr.top < vr.bottom - 1) {
+          visTarget = c;
+          break;
+        }
+      }
+      if (!visTarget && clones.length) visTarget = clones[0];
+      if (visTarget) target = visTarget;
+    }
     target.classList.add("__diff_focus");
     if (diffNavLabelEl) diffNavLabelEl.textContent = `${activeDiffIdx + 1} / ${diffHunks.length}`;
     const rect = target.getBoundingClientRect();
@@ -5404,7 +5561,7 @@ body.__show_page_breaks main.document.__page_clone {
 """
 
 def tokenize_html(fragment: str):
-    return re.findall(r"<[^>]+>|[A-Za-z0-9'’\-]+|\s+|[^\sA-Za-z0-9<]+", fragment)
+    return re.findall(r"<[^>]+>|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[A-Za-z0-9'’\-]+|\s+|[^\sA-Za-z0-9<&]+", fragment)
 
 
 def wrap_contiguous(tokens, tag_name, cls):
@@ -5653,10 +5810,29 @@ class ProjectContext:
         self.state["git_head"] = loaded[-1]["hash"] if loaded else ""
 
     def save_comments_locked(self):
-        self.comments_file.write_text(
-            json.dumps(self.state["comments"], indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(self.state["comments"], indent=2, ensure_ascii=False) + "\n"
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(self.comments_file.parent),
+                prefix=".comments.",
+                suffix=".tmp",
+                delete=False,
+            ) as tf:
+                tf.write(payload)
+                tf.flush()
+                os.fsync(tf.fileno())
+                tmp_path = Path(tf.name)
+            os.replace(tmp_path, self.comments_file)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         self.state["comments_mtime"] = self.comments_file.stat().st_mtime_ns
         self.state["version"] = self.make_version_locked()
         COND.notify_all()
@@ -6768,7 +6944,7 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
                 "garamond": '"EB Garamond", Garamond, Georgia, serif',
                 "arial": "Arial, Helvetica, sans-serif",
                 "helvetica": '"Helvetica Neue", Helvetica, Arial, sans-serif',
-                "system": 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+                "system": '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
             }
             override_rules = []
             page_rules = []
@@ -6951,6 +7127,9 @@ class LiveHandler(http.server.BaseHTTPRequestHandler):
                 "resolved": False,
                 "replies": [],
             }
+            occ = body.get("occurrence")
+            if isinstance(occ, int) and not isinstance(occ, bool) and occ >= 0:
+                new_comment["occurrence"] = occ
             with LOCK:
                 proj.state["comments"].append(new_comment)
                 proj.save_comments_locked()

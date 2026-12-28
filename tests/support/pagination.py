@@ -33,6 +33,9 @@ PAGINATION_INSPECT_JS = r"""(() => {
       }
     }
     const end = start + vpH;
+    const vr = vp ? vp.getBoundingClientRect() : null;
+    const fr = footerEl ? footerEl.getBoundingClientRect() : null;
+    const footerOverlapsVp = !!(vr && fr && fr.top < vr.bottom - 1 && fr.bottom > vr.top + 1);
     return {
       index: i,
       footer: footerEl ? footerEl.textContent.trim() : null,
@@ -44,6 +47,7 @@ PAGINATION_INSPECT_JS = r"""(() => {
       end,
       hasVp: !!vp,
       hasClone: !!clone,
+      footerOverlapsVp,
     };
   });
 
@@ -70,20 +74,24 @@ PAGINATION_INSPECT_JS = r"""(() => {
       const rightBound = Math.min(vr.right, sr.right);
       let visibleCount = 0;
       let fullyVisible = true;
+      let horizClipped = false;
       for (const r of rects) {
         const ovH = Math.min(r.bottom, botBound) - Math.max(r.top, topBound);
         const ovW = Math.min(r.right, rightBound) - Math.max(r.left, leftBound);
         const minNeedH = Math.min(r.height, 4) * 0.5;
         if (ovH >= minNeedH && ovW >= 1) {
           visibleCount += 1;
-          // Detect vertically clipped single-line probe
-          if (ovH < r.height - 2.0) fullyVisible = false;
+          if (ovH < r.height - 2.5) fullyVisible = false;
+          if (ovW < r.width - 2.5) {
+            fullyVisible = false;
+            horizClipped = true;
+          }
         } else {
           fullyVisible = false;
         }
       }
       if (visibleCount > 0) {
-        map[id] = { visibleCount, totalRects: rects.length, fullyVisible };
+        map[id] = { visibleCount, totalRects: rects.length, fullyVisible, horizClipped };
       }
     }
     return map;
@@ -107,6 +115,81 @@ PAGINATION_INSPECT_JS = r"""(() => {
 })()"""
 
 
+TEXT_CONSERVATION_JS = r"""(() => {
+  const main = document.querySelector('body > main.document');
+  const pv = document.getElementById('__paged_view');
+  if (!main || !pv) return { error: 'missing main or __paged_view' };
+  const sheetEls = Array.from(pv.querySelectorAll('.__page_sheet'));
+  const vpBounds = sheetEls.map((sheet) => {
+    const vp = sheet.querySelector('.__page_viewport');
+    const vr = vp.getBoundingClientRect();
+    const sr = sheet.getBoundingClientRect();
+    return {
+      top: Math.max(vr.top, sr.top),
+      bottom: Math.min(vr.bottom, sr.bottom),
+      left: Math.max(vr.left, sr.left),
+      right: Math.min(vr.right, sr.right),
+      clone: sheet.querySelector('.__page_clone'),
+    };
+  });
+
+  function collectTextNodes(root) {
+    const out = [];
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('.__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line, hr.page-break')) return NodeFilter.FILTER_REJECT;
+        if (getComputedStyle(p).display === 'none') return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let n;
+    while ((n = w.nextNode())) out.push(n);
+    return out;
+  }
+
+  const origTexts = collectTextNodes(main);
+  const cloneTextLists = vpBounds.map((b) => collectTextNodes(b.clone));
+  const missing = [];
+  const clipped = [];
+  let checked = 0;
+  const range = document.createRange();
+
+  for (let i = 0; i < origTexts.length; i++) {
+    const label = origTexts[i].nodeValue.trim().slice(0, 48);
+    let foundVisible = false;
+    let partialClip = null;
+    for (let s = 0; s < vpBounds.length; s++) {
+      const node = cloneTextLists[s][i];
+      if (!node) continue;
+      range.selectNodeContents(node);
+      const rects = Array.from(range.getClientRects()).filter((r) => r.width >= 1 && r.height >= 1);
+      if (!rects.length) continue;
+      const b = vpBounds[s];
+      let vis = 0;
+      for (const r of rects) {
+        const ovH = Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top);
+        const ovW = Math.min(r.right, b.right) - Math.max(r.left, b.left);
+        if (ovH >= Math.min(r.height, 4) * 0.5 && ovW >= 1) {
+          vis += 1;
+          if (ovW < r.width - 3.0) partialClip = { label, sheet: s, ovW: Math.round(ovW), w: Math.round(r.width) };
+        }
+      }
+      if (vis > 0) {
+        foundVisible = true;
+        break;
+      }
+    }
+    checked += 1;
+    if (!foundVisible) missing.push({ idx: i, text: label });
+    else if (partialClip) clipped.push(partialClip);
+  }
+  return { checked, missing: missing.slice(0, 10), missingCount: missing.length, clipped: clipped.slice(0, 10), clippedCount: clipped.length };
+})()"""
+
+
 def assert_pagination_integrity(
     tc,
     cdp,
@@ -114,6 +197,7 @@ def assert_pagination_integrity(
     allow_forced_break_gaps: bool = False,
     expect_probes: list[str] | None = None,
     require_exact_one_sheet_for_probes: bool = True,
+    require_fully_visible: bool = True,
     check_min_pages: bool = True,
     label: str = "pagination",
 ):
@@ -137,6 +221,7 @@ def assert_pagination_integrity(
             s["pageContentH"] + 9.0,
             f"sheet {i} viewport ({s['vpH']:.2f}) exceeds pageContentH+9 ({s['pageContentH']+9:.2f}): {ctx}",
         )
+        tc.assertFalse(s["footerOverlapsVp"], f"sheet {i} footer overlaps page viewport: {ctx}")
         tc.assertEqual(s["footer"], f"Page {i + 1} / {n}", f"sheet {i} bad footer {s['footer']!r}: {ctx}")
         if i + 1 < n:
             nxt = sheets[i + 1]
@@ -170,8 +255,26 @@ def assert_pagination_integrity(
                     1,
                     f"probe {pid!r} expected on exactly 1 sheet, seen on {pages}: {ctx}",
                 )
+            if require_fully_visible:
+                p0 = pages[0]
+                if len(pages) == 1:
+                    tc.assertTrue(
+                        p0["fullyVisible"],
+                        f"probe {pid!r} partially clipped on page {p0['page']}: {p0}: {ctx}",
+                    )
+                    tc.assertEqual(
+                        p0["visibleCount"],
+                        p0["totalRects"],
+                        f"probe {pid!r} missing line rects ({p0['visibleCount']}/{p0['totalRects']}): {ctx}",
+                    )
+                else:
+                    # Spanning probes across pages must not be horizontally clipped
+                    for sp in pages:
+                        tc.assertFalse(
+                            sp["horizClipped"],
+                            f"probe {pid!r} horizontally clipped on page {sp['page']}: {sp}: {ctx}",
+                        )
             first_pages.append(pages[0]["page"])
-        # Order must be monotonically non-decreasing
         for idx in range(len(first_pages) - 1):
             tc.assertLessEqual(
                 first_pages[idx],
@@ -181,3 +284,20 @@ def assert_pagination_integrity(
 
     tc.assertEqual(cdp.exceptions, [], f"[{label}] JS exceptions: {cdp.exceptions}")
     return data
+
+
+def assert_text_conservation(tc, cdp, label: str = "conservation"):
+    res = cdp.eval_json(TEXT_CONSERVATION_JS)
+    tc.assertNotIn("error", res, f"[{label}] {res}")
+    tc.assertGreater(res["checked"], 0, f"[{label}] checked 0 text nodes")
+    tc.assertEqual(
+        res["missingCount"],
+        0,
+        f"[{label}] {res['missingCount']} text nodes invisible across all sheets: {res['missing']}",
+    )
+    tc.assertEqual(
+        res["clippedCount"],
+        0,
+        f"[{label}] {res['clippedCount']} text nodes horizontally clipped: {res['clipped']}",
+    )
+    return res

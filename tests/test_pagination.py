@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from support.cdp import CDPClient
-from support.pagination import assert_pagination_integrity
+from support.generators import generate_document
+from support.pagination import assert_pagination_integrity, assert_text_conservation
 from support.server import find_chrome, running_server
 
 
@@ -300,7 +301,17 @@ class TestLiveServerPagination(unittest.TestCase):
             self.assertEqual(bracket_info["den"], "400")
             self.assertGreater(bracket_info["botPx"], bracket_info["lastSheetTop"])
 
-            # Zoom changes preserve logical boundaries & visibility
+            # Zoom changes preserve logical boundaries AND visibly scale rendered geometry in Pages: On
+            base_zoom_geom = self.cdp.eval_json("""(() => {
+                const sh = document.querySelector('#__paged_view .__page_sheet');
+                const p = document.querySelector('#__paged_view .__page_clone p');
+                const r = document.createRange();
+                r.selectNodeContents(p);
+                return {
+                    sheetW: sh.getBoundingClientRect().width,
+                    lineH: r.getClientRects()[0].height,
+                };
+            })()""")
             for target_zoom in (80, 110, 150, 100):
                 self.cdp.eval_json(f"""(() => {{
                     const lbl = document.getElementById('__zoom_label');
@@ -316,6 +327,67 @@ class TestLiveServerPagination(unittest.TestCase):
                 self.cdp.wait_layout_stable()
                 zdata = assert_pagination_integrity(self, self.cdp, expect_probes=probes, label=f"zoom-{target_zoom}")
                 self.assertEqual(len(zdata["sheets"]), len(base_data["sheets"]))
+                zgeom = self.cdp.eval_json("""(() => {
+                    const sh = document.querySelector('#__paged_view .__page_sheet');
+                    const p = document.querySelector('#__paged_view .__page_clone p');
+                    const r = document.createRange();
+                    r.selectNodeContents(p);
+                    return {
+                        sheetW: sh.getBoundingClientRect().width,
+                        lineH: r.getClientRects()[0].height,
+                    };
+                })()""")
+                ratio = zgeom["sheetW"] / base_zoom_geom["sheetW"]
+                expected_ratio = target_zoom / 100.0
+                self.assertAlmostEqual(
+                    ratio,
+                    expected_ratio,
+                    delta=0.06,
+                    msg=f"Pages:On zoom={target_zoom}% did not scale sheet width: {zgeom} vs {base_zoom_geom}",
+                )
+                if target_zoom == 150:
+                    self.assertGreater(zgeom["lineH"], base_zoom_geom["lineH"] * 1.35)
+                elif target_zoom == 110:
+                    self.assertGreater(zgeom["lineH"], base_zoom_geom["lineH"] * 1.05)
+
+            # In Pages: Off mode, zooming scales text while keeping horizontal padding visually constant
+            self.cdp.eval_json("(document.getElementById('__page_breaks_btn').click(), true)")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("!document.body.classList.contains('__paged_active')"),
+                "Pages off for zoom margin check",
+            )
+            self.cdp.wait_layout_stable()
+            off_100 = self.cdp.eval_json("""(() => {
+                document.querySelector('#__zoom_controls button[data-zoom="reset"]').click();
+                const m = document.querySelector('body > main.document');
+                const p = m.querySelector('p');
+                const r = document.createRange();
+                r.selectNodeContents(p);
+                return {
+                    padL: p.getBoundingClientRect().left - m.getBoundingClientRect().left,
+                    lineH: r.getClientRects()[0].height,
+                };
+            })()""")
+            self.cdp.eval_json("""(() => {
+                const inc = document.querySelector('#__zoom_controls button[data-zoom="in"]');
+                inc.click(); inc.click(); inc.click();
+                return true;
+            })()""")
+            self.cdp.wait_layout_stable()
+            off_130 = self.cdp.eval_json("""(() => {
+                const m = document.querySelector('body > main.document');
+                const p = m.querySelector('p');
+                const r = document.createRange();
+                r.selectNodeContents(p);
+                return {
+                    padL: p.getBoundingClientRect().left - m.getBoundingClientRect().left,
+                    lineH: r.getClientRects()[0].height,
+                };
+            })()""")
+            self.assertGreater(off_130["lineH"], off_100["lineH"] * 1.15, f"Pages:Off text did not grow: {off_100} -> {off_130}")
+            self.assertAlmostEqual(off_130["padL"], off_100["padL"], delta=4.0, msg=f"Pages:Off margin bloated: {off_100} -> {off_130}")
+            self.cdp.eval_json("(document.querySelector('#__zoom_controls button[data-zoom=\"reset\"]').click(), true)")
+            turn_pages_on(self.cdp)
 
             # Paper change Letter -> A4 via the real combobox UI
             self.cdp.eval_json("""(() => {
@@ -396,6 +468,65 @@ class TestLiveServerPagination(unittest.TestCase):
                 self.assertEqual(vis["zoomDisp"], "none")
             finally:
                 self.cdp.call("Emulation.setEmulatedMedia", {"media": "screen"})
+
+    def test_pages_boundary_heights_and_metamorphic_invariants(self):
+        # US Letter content height with 72px padding = 1056 - 144 = 912px
+        for delta in (-2, -1, 0, 1, 2, 911, 912, 913):
+            h = 912 + delta
+            with self.subTest(block_height=h):
+                body = (
+                    f'<div class="avoid-box" style="height:{h}px; margin:0; padding:8px;" data-probe="b-{h}">'
+                    f'<p data-probe="bt-{h}">Boundary height {h}px top</p>'
+                    "</div>"
+                    f'<p data-probe="after-{h}">Trailing paragraph after {h}px block.</p>'
+                )
+                self._run_fixture(
+                    f"boundary-{h}",
+                    body,
+                    expect_probes=[f"bt-{h}", f"after-{h}"],
+                )
+
+        # Metamorphic round-trip: 100 -> 80 -> 100 and Light -> Dark -> Light restore identical sheet slices
+        paras = [f'<p data-probe="m-{i:02d}">Metamorphic line {i:02d} checking stable invariants.</p>' for i in range(1, 71)]
+        fixture_dir = write_fixture(self.tmp_root, "metamorphic", f'<div class="script-body">{"".join(paras)}</div>')
+        with running_server(fixture_dir) as (url, _port, _proc, _stderr):
+            self.cdp.navigate(f"{url}/?rev=clean")
+            turn_pages_on(self.cdp)
+            base = assert_pagination_integrity(self, self.cdp, label="meta-base")
+            assert_text_conservation(self, self.cdp, label="meta-base-cons")
+
+            # Zoom 100 -> 80 -> 100
+            self.cdp.eval_json("(document.querySelector('#__zoom_controls button[data-zoom=\"out\"]').click(), document.querySelector('#__zoom_controls button[data-zoom=\"out\"]').click(), true)")
+            self.cdp.wait_layout_stable()
+            self.cdp.eval_json("(document.querySelector('#__zoom_controls button[data-zoom=\"reset\"]').click(), true)")
+            self.cdp.wait_layout_stable()
+            after_zoom = assert_pagination_integrity(self, self.cdp, label="meta-zoom")
+            self.assertEqual(len(after_zoom["sheets"]), len(base["sheets"]))
+
+            # Theme cycle back to start (3 clicks)
+            for _ in range(3):
+                self.cdp.eval_json("(document.getElementById('__mat_dark_btn').click(), true)")
+            self.cdp.wait_layout_stable()
+            after_theme = assert_pagination_integrity(self, self.cdp, label="meta-theme")
+            self.assertEqual(len(after_theme["sheets"]), len(base["sheets"]))
+
+    def test_generated_documents_property_conservation(self):
+        for seed in range(1, 11):
+            with self.subTest(seed=seed):
+                body, probes, extra_css = generate_document(seed)
+                fixture_dir = write_fixture(self.tmp_root, f"gen-{seed}", body, extra_css=extra_css)
+                with running_server(fixture_dir) as (url, _port, _proc, _stderr):
+                    self.cdp.navigate(f"{url}/?rev=clean")
+                    turn_pages_on(self.cdp)
+                    assert_pagination_integrity(
+                        self,
+                        self.cdp,
+                        expect_probes=probes,
+                        require_exact_one_sheet_for_probes=False,
+                        require_fully_visible=False,
+                        label=f"gen-{seed}",
+                    )
+                    assert_text_conservation(self, self.cdp, label=f"gen-{seed}-cons")
 
 
 if __name__ == "__main__":
