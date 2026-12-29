@@ -312,6 +312,73 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 timeout=6.0,
             )
 
+    def test_clicking_history_commit_jumps_to_diff_in_flow_and_pages_modes(self):
+        p_v1 = [f'<p style="min-height:42px;">Base paragraph {i:02d} stable content line.</p>' for i in range(1, 61)]
+        p_v2 = list(p_v1)
+        p_v2[51] = '<p style="min-height:42px;">Commit TWO far down edit near the end of document.</p>'
+        p_v3 = list(p_v2)
+        p_v3[1] = '<p style="min-height:42px;">Commit THREE top edit on page one.</p>'
+        proj = self._make_project("hist-jump", "".join(p_v1))
+        with running_server(proj) as (url, _port, _proc, _stderr):
+            time.sleep(0.25)
+            (proj / "index.html").write_text(SHELL.format(body="".join(p_v2)), encoding="utf-8")
+            time.sleep(0.35)
+            (proj / "index.html").write_text(SHELL.format(body="".join(p_v3)), encoding="utf-8")
+            time.sleep(0.35)
+
+            self.cdp.navigate(f"{url}/")
+            wait_ready(self.cdp)
+
+            # History items order: [0] Clean View, [1] Latest (v3), [2] v2, [3] v1 (Initial)
+            # 1) Flow mode: click commit v2 (far down) -> jumps down to v2's diff hunk
+            self.cdp.click_element("#__hist_list li:nth-child(3) .hist-item")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("""(() => {
+                    const s = document.getElementById('__doc_scroll');
+                    const doc = window.__ld.getDraftDoc();
+                    const focus = doc ? doc.querySelector('#__ld_source .__diff_focus') : null;
+                    return window.__ld.ready && s.scrollTop > 500 && Boolean(focus);
+                })()"""),
+                "clicking older commit scrolled down to its diff hunk in Flow mode",
+                timeout=6.0,
+            )
+
+            # 2) Flow mode: click Latest (v3, near top) -> jumps back up to v3's diff hunk
+            self.cdp.click_element("#__hist_list li:nth-child(2) .hist-item")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("""(() => {
+                    const s = document.getElementById('__doc_scroll');
+                    const doc = window.__ld.getDraftDoc();
+                    const focus = doc ? doc.querySelector('#__ld_source .__diff_focus') : null;
+                    return window.__ld.ready && s.scrollTop < 250 && Boolean(focus);
+                })()"""),
+                "clicking latest commit jumped back up to top diff hunk in Flow mode",
+                timeout=6.0,
+            )
+
+            # 3) Re-clicking already-active commit after scrolling away still jumps back to its diff hunk
+            self.cdp.eval_json("(() => { document.getElementById('__doc_scroll').scrollTop = 1800; return true; })()")
+            self.cdp.click_element("#__hist_list li:nth-child(2) .hist-item")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("window.__ld.ready && document.getElementById('__doc_scroll').scrollTop < 250"),
+                "re-clicking active commit jumped back to its first diff hunk",
+                timeout=6.0,
+            )
+
+            # 4) Pages mode: click commit v2 -> jumps to its diff hunk on the later page
+            turn_pages_on(self.cdp)
+            self.cdp.click_element("#__hist_list li:nth-child(3) .hist-item")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("""(() => {
+                    const s = document.getElementById('__doc_scroll');
+                    const doc = window.__ld.getDraftDoc();
+                    const focused = doc ? doc.querySelectorAll('.ld-sheet-clone .__diff_focus').length : 0;
+                    return window.__ld.ready && s.scrollTop > 500 && focused > 0;
+                })()"""),
+                "clicking commit scrolled to its diff hunk in Pages mode",
+                timeout=6.0,
+            )
+
     def test_word_count_accuracy_and_boundaries(self):
         def sec(sec_id: str, n: int, max_w: int = 100, excl: str = ""):
             words = " ".join(f"w{i}" for i in range(1, n + 1))

@@ -89,6 +89,13 @@ MUTANTS = [
         "replacement": '  if (false) {',
         "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_keyboard_shortcuts_across_shell_draft_materials_and_projects",
     },
+    {
+        "name": "disable_history_commit_jump",
+        "file": "ui/history.js",
+        "target": '  const shouldJump = Boolean(jumpToFirstDiff && nextMode === "diff");',
+        "replacement": '  const shouldJump = false;',
+        "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_clicking_history_commit_jumps_to_diff_in_flow_and_pages_modes",
+    },
 ]
 
 

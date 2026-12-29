@@ -4,11 +4,13 @@
  */
 
 import { DIRTY, scheduleRender, setState, state } from "./store.js";
-import { focusDiffHunk } from "./document.js";
+import { focusDiffHunk, requestJumpToFirstDiff } from "./document.js";
 
-export function selectRevision(rev, viewMode) {
+export function selectRevision(rev, viewMode, { jumpToFirstDiff = false } = {}) {
   const nextRev = rev || "latest";
   const nextMode = viewMode || (nextRev === "clean" ? "clean" : "diff");
+  const shouldJump = Boolean(jumpToFirstDiff && nextMode === "diff");
+  requestJumpToFirstDiff(shouldJump);
 
   const url = new URL(window.location.href);
   if (nextRev === "latest" && nextMode === "diff") {
@@ -27,7 +29,7 @@ export function selectRevision(rev, viewMode) {
       viewMode: nextMode,
       activeDiffIdx: 0,
     },
-    DIRTY.DOC | DIRTY.CHROME | DIRTY.MATERIALS
+    DIRTY.DOC | DIRTY.CHROME | DIRTY.MATERIALS | (shouldJump ? DIRTY.LAYOUT : 0)
   );
 }
 
@@ -111,7 +113,7 @@ export function renderHistory() {
       e.preventDefault();
       const targetRev = h.id === newestId ? "latest" : h.id;
       const targetMode = h.isRoot ? "clean" : "diff";
-      selectRevision(targetRev, targetMode);
+      selectRevision(targetRev, targetMode, { jumpToFirstDiff: targetMode === "diff" });
       closeMobileDrawerIfOpen();
     });
 

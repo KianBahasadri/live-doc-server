@@ -29,6 +29,7 @@ import {
   loadDraft,
   printCleanDraft,
   registerDocumentHooks,
+  requestJumpToFirstDiff,
   scrollDocYIntoView,
   zoomOnlyDraft,
 } from "./document.js";
@@ -42,7 +43,7 @@ import {
   renderComments,
   registerToastFn,
 } from "./comments.js";
-import { initHistoryUi, renderHistory, selectRevision, stepDiffHunk } from "./history.js";
+import { initHistoryUi, renderHistory, selectRevision, stepDiffHunk, updateDiffNavLabel } from "./history.js";
 import {
   clearMaterialFrames,
   getActiveMaterialKind,
@@ -739,6 +740,7 @@ async function switchProject(targetId, { tab = null, rev = null, pushHistory = t
   if (reqSeq !== projectSwitchSeq) return;
 
   clearMaterialFrames();
+  requestJumpToFirstDiff(false);
 
   state.apiBase = targetApiBase;
   state.multiProject = Boolean(data.multiProject);
@@ -1756,6 +1758,7 @@ async function boot() {
     onDraftClick: handleDraftClickForComment,
     onShortcutKey: handleGlobalKeydown,
     onSheetsUpdated: refreshHighlights,
+    onDiffFocusChanged: updateDiffNavLabel,
   });
   registerMaterialHooks({
     onShortcutKey: handleGlobalKeydown,

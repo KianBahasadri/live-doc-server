@@ -281,6 +281,9 @@ function flushRender() {
   if ((dirty & DIRTY.THEME) && renderers.theme) {
     renderers.theme();
   }
+  if ((dirty & DIRTY.MATERIALS) && renderers.materials) {
+    renderers.materials();
+  }
   if ((dirty & DIRTY.CHROME) && renderers.chrome) {
     renderers.chrome();
   }
@@ -299,9 +302,6 @@ function flushRender() {
 
   if ((dirty & DIRTY.COMMENTS) && renderers.comments) {
     renderers.comments();
-  }
-  if ((dirty & DIRTY.MATERIALS) && renderers.materials) {
-    renderers.materials();
   }
 
   state.renderSeq += 1;

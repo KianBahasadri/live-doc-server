@@ -36,13 +36,22 @@ let selectionSnap = null;
 let sourceResizeObserver = null;
 let sourceResizeCount = 0;
 let pendingScrollDocY = null;
+let pendingJumpToDiff = false;
 
 const hooks = {
   onSelectionChange: null,
   onDraftClick: null,
   onShortcutKey: null,
   onSheetsUpdated: null,
+  onDiffFocusChanged: null,
 };
+
+export function requestJumpToFirstDiff(flag = true) {
+  pendingJumpToDiff = Boolean(flag);
+  if (pendingJumpToDiff) {
+    pendingScrollDocY = null;
+  }
+}
 
 export function registerDocumentHooks(nextHooks) {
   Object.assign(hooks, nextHooks || {});
@@ -99,11 +108,18 @@ function getCurrentMarginPx() {
   return Math.round((Number.isFinite(m) ? m : 1.0) * 96);
 }
 
+function getZoomBoxTopInScroll(docScroll, zoomBox) {
+  if (!docScroll || !zoomBox) return 24;
+  return zoomBox.getBoundingClientRect().top - docScroll.getBoundingClientRect().top + docScroll.scrollTop;
+}
+
 function captureCurrentScrollDocY() {
   const docScroll = document.getElementById("__doc_scroll");
+  const zoomBox = document.getElementById("__zoom_box");
   if (!docScroll || !sourceEl) return null;
   const s = state.effectiveScale || 1;
-  const unscaledScroll = Math.max(0, (docScroll.scrollTop - 24) / s);
+  const boxTop = zoomBox ? getZoomBoxTopInScroll(docScroll, zoomBox) : 24;
+  const unscaledScroll = Math.max(0, (docScroll.scrollTop - boxTop) / s);
   if (state.pagesOn && state.slices.length > 0) {
     return sheetYToDocY(unscaledScroll, state.slices, state.sheetTops, getCurrentMarginPx());
   }
@@ -118,7 +134,7 @@ export function scrollDocYIntoView(docY, affinity = "start", offsetPx = 80) {
   const targetUnscaledY = state.pagesOn
     ? mapDocYToSheetY(docY, state.slices, state.sheetTops, marginPx, affinity)
     : docY;
-  const targetScaledY = zoomBox.offsetTop + targetUnscaledY * (state.effectiveScale || 1);
+  const targetScaledY = getZoomBoxTopInScroll(docScroll, zoomBox) + targetUnscaledY * (state.effectiveScale || 1);
   docScroll.scrollTo({ top: Math.max(0, targetScaledY - offsetPx), behavior: "auto" });
 }
 
@@ -271,7 +287,7 @@ export function loadDraft() {
     return;
   }
 
-  pendingScrollDocY = captureCurrentScrollDocY();
+  pendingScrollDocY = pendingJumpToDiff ? null : captureCurrentScrollDocY();
   state.docLoadId += 1;
   const loadId = state.docLoadId;
   setLoadingDocId(loadId);
@@ -771,7 +787,14 @@ export function layoutDraft() {
   updateWordCountHud();
   if (hooks.onSheetsUpdated) hooks.onSheetsUpdated();
 
-  if (pendingScrollDocY !== null) {
+  if (pendingJumpToDiff) {
+    pendingJumpToDiff = false;
+    pendingScrollDocY = null;
+    if (state.viewMode === "diff" && state.diffHunks.length > 0) {
+      focusDiffHunk(0);
+      if (hooks.onDiffFocusChanged) hooks.onDiffFocusChanged();
+    }
+  } else if (pendingScrollDocY !== null) {
     const restoreY = pendingScrollDocY;
     pendingScrollDocY = null;
     if (restoreY > 4) {
