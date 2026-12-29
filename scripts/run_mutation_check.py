@@ -54,6 +54,12 @@ MUTANTS = [
         "replacement": "    const desiredOcc = 0;",
         "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_duplicate_comment_anchors_preserve_occurrence",
     },
+    {
+        "name": "unclamped_page_cut_slop",
+        "target": "      let cutY = Math.min(rawMid, pageTop + cap);",
+        "replacement": "      let cutY = Math.min(rawMid, pageTop + cap + 4);",
+        "test": "test_pagination.TestLiveServerPagination.test_no_blank_pages_at_margin_boundaries",
+    },
 ]
 
 

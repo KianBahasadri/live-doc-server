@@ -35,7 +35,52 @@ PAGINATION_INSPECT_JS = r"""(() => {
     const end = start + vpH;
     const vr = vp ? vp.getBoundingClientRect() : null;
     const fr = footerEl ? footerEl.getBoundingClientRect() : null;
+    const sr = sheet.getBoundingClientRect();
     const footerOverlapsVp = !!(vr && fr && fr.top < vr.bottom - 1 && fr.bottom > vr.top + 1);
+    let visibleContentCount = 0;
+    if (vp && clone && vr) {
+      const topBound = Math.max(vr.top, sr.top);
+      const botBound = Math.min(vr.bottom, sr.bottom);
+      const leftBound = Math.max(vr.left, sr.left);
+      const rightBound = Math.min(vr.right, sr.right);
+      const range = document.createRange();
+      const tw = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          const p = node.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          if (p.closest('.__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line, hr.page-break')) return NodeFilter.FILTER_REJECT;
+          if (getComputedStyle(p).display === 'none') return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let tn;
+      while ((tn = tw.nextNode())) {
+        range.selectNodeContents(tn);
+        const rects = range.getClientRects();
+        for (let ri = 0; ri < rects.length; ri++) {
+          const r = rects[ri];
+          if (r.width < 1 || r.height < 1) continue;
+          const ovH = Math.min(r.bottom, botBound) - Math.max(r.top, topBound);
+          const ovW = Math.min(r.right, rightBound) - Math.max(r.left, leftBound);
+          if (ovW >= 1 && ovH >= Math.min(r.height * 0.5, 4.0)) {
+            visibleContentCount += 1;
+            break;
+          }
+        }
+      }
+      for (const el of clone.querySelectorAll('img, svg, canvas, video, hr:not(.page-break)')) {
+        if (el.closest('.__section_wc_bracket, .__section_wc_badge, .__page_gap, .__page_break_line')) continue;
+        if (getComputedStyle(el).display === 'none') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        const ovH = Math.min(r.bottom, botBound) - Math.max(r.top, topBound);
+        const ovW = Math.min(r.right, rightBound) - Math.max(r.left, leftBound);
+        if (ovW >= 1 && ovH >= Math.min(r.height * 0.5, 4.0)) {
+          visibleContentCount += 1;
+        }
+      }
+    }
     return {
       index: i,
       footer: footerEl ? footerEl.textContent.trim() : null,
@@ -48,6 +93,7 @@ PAGINATION_INSPECT_JS = r"""(() => {
       hasVp: !!vp,
       hasClone: !!clone,
       footerOverlapsVp,
+      visibleContentCount,
     };
   });
 
@@ -218,9 +264,12 @@ def assert_pagination_integrity(
         tc.assertGreater(s["end"], s["start"], f"sheet {i} non-positive height: {ctx}")
         tc.assertLessEqual(
             s["vpH"],
-            s["pageContentH"] + 9.0,
-            f"sheet {i} viewport ({s['vpH']:.2f}) exceeds pageContentH+9 ({s['pageContentH']+9:.2f}): {ctx}",
+            s["pageContentH"] + 2.0,
+            f"sheet {i} viewport ({s['vpH']:.2f}) exceeds pageContentH+2 ({s['pageContentH']+2:.2f}): {ctx}",
         )
+        if total_h >= 8.0:
+            tc.assertGreaterEqual(s["vpH"], 8.0, f"sheet {i} is a blank sliver ({s['vpH']:.2f}px): {ctx}")
+        tc.assertGreaterEqual(s["visibleContentCount"], 1, f"sheet {i} is blank (0 visible content nodes): {ctx}")
         tc.assertFalse(s["footerOverlapsVp"], f"sheet {i} footer overlaps page viewport: {ctx}")
         tc.assertEqual(s["footer"], f"Page {i + 1} / {n}", f"sheet {i} bad footer {s['footer']!r}: {ctx}")
         if i + 1 < n:

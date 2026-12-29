@@ -4702,6 +4702,117 @@ body.__show_page_breaks main.document.__page_clone {
     docMainEl.parentNode.insertBefore(pagedViewEl, docMainEl.nextSibling);
   }
 
+  function computePageSlices(atoms, pageContentH, totalContentH) {
+    const EPS = 0.5;
+    const cap = Math.max(200, Number(pageContentH) || 200);
+    const docH = Math.max(1, Number(totalContentH) || 1);
+    const out = [];
+
+    function pushClean(startY, endY) {
+      const s = Math.max(0, startY);
+      const e = Math.min(docH, endY);
+      if (e > s + EPS) out.push({ startY: s, endY: e });
+    }
+
+    let i = 0;
+    let pageTop = 0;
+    let pageAtoms = [];
+
+    function finishForcedBreak(breakAtom) {
+      if (!pageAtoms.length) return;
+      const last = pageAtoms[pageAtoms.length - 1];
+      const endY = Math.min(pageTop + cap, Math.max(last.bottom, Math.min(breakAtom.top, last.bottom + 8)));
+      pushClean(pageTop, endY);
+      pageAtoms = [];
+      pageTop = null;
+    }
+
+    while (i < atoms.length) {
+      const atom = atoms[i];
+      if (atom.forcedBreak) {
+        finishForcedBreak(atom);
+        i += 1;
+        continue;
+      }
+
+      if (pageTop === null) {
+        pageTop = Math.max(0, atom.top);
+      }
+
+      if (atom.bottom - pageTop <= cap + EPS) {
+        pageAtoms.push(atom);
+        i += 1;
+        continue;
+      }
+
+      if (!pageAtoms.length) {
+        let s = pageTop;
+        const targetEnd = Math.min(docH, atom.bottom);
+        while (targetEnd - s > cap + EPS) {
+          pushClean(s, s + cap);
+          s += cap;
+        }
+        pageTop = s;
+        pageAtoms = [{ ...atom, top: s, bottom: targetEnd }];
+        i += 1;
+        continue;
+      }
+
+      let splitCount = pageAtoms.length;
+      const last = pageAtoms[splitCount - 1];
+      if (last.groupId && atom.groupId === last.groupId && last.groupLen >= 4) {
+        const linesOnPage = last.lineIdx + 1;
+        const linesRemaining = last.groupLen - linesOnPage;
+        if (linesOnPage === 1 && splitCount > 1) {
+          splitCount -= 1;
+        } else if (linesRemaining === 1 && linesOnPage >= 3 && splitCount > 1) {
+          splitCount -= 1;
+        }
+      }
+
+      let pulled = 0;
+      while (splitCount > 1 && pulled < 3 && pageAtoms[splitCount - 1].keepWithNext) {
+        splitCount -= 1;
+        pulled += 1;
+      }
+
+      const keptLast = pageAtoms[splitCount - 1];
+      const nextFirst = splitCount < pageAtoms.length ? pageAtoms[splitCount] : atom;
+      const rawMid = (keptLast.bottom + nextFirst.top) / 2;
+      let cutY = Math.min(rawMid, pageTop + cap);
+      if (nextFirst.bottom - cutY > cap + EPS && nextFirst.bottom - nextFirst.top <= cap + EPS) {
+        cutY = Math.min(nextFirst.top, pageTop + cap);
+      }
+      if (cutY < keptLast.bottom) {
+        cutY = Math.min(pageTop + cap, keptLast.bottom);
+      }
+      if (cutY <= pageTop + EPS) {
+        cutY = Math.min(docH, pageTop + cap);
+      }
+
+      pushClean(pageTop, cutY);
+      const rewind = pageAtoms.length - splitCount;
+      i -= rewind;
+      pageAtoms = [];
+      pageTop = cutY;
+    }
+
+    if (pageAtoms.length) {
+      const last = pageAtoms[pageAtoms.length - 1];
+      let endY = Math.max(last.bottom, docH);
+      if (endY - pageTop > cap + EPS) {
+        endY = Math.min(endY, Math.max(last.bottom, pageTop + cap));
+      }
+      pushClean(pageTop, endY);
+    }
+
+    if (!out.length) {
+      out.push({ startY: 0, endY: Math.min(docH, cap) });
+    }
+    return out;
+  }
+  window.__liveDocComputePageSlices = computePageSlices;
+
   function renderPageBreaks() {
     docMainEl.querySelectorAll(".__page_gap, .__page_break_line").forEach((g) => g.remove());
     pagedViewEl.innerHTML = "";
@@ -4837,172 +4948,49 @@ body.__show_page_breaks main.document.__page_clone {
     }
     collectBlocks(docMainEl);
 
-    const slices = [];
-    let sliceStartY = 0;
-    let pageStartY = null;
-    let lastBottomY = null;
-    let pageBlocks = [];
-
-    function pushSlice(start, end) {
-      if (end > start + 0.5) slices.push({ startY: start, endY: end });
-    }
-    function sliceOversizedBlock(blk, r) {
-      let originY = sliceStartY !== null ? sliceStartY : r.top;
-      const lines = getLineBoxes(blk);
-      if (lines.length >= 2) {
-        let lineIdx = 0;
-        let safety = 0;
-        while (lineIdx < lines.length && safety++ < 2000) {
-          let overflowIdx = -1;
-          for (let i = lineIdx; i < lines.length; i++) {
-            if (lines[i].bottom - originY > PAGE_CONTENT_H) { overflowIdx = i; break; }
-          }
-          if (overflowIdx === -1) break;
-          let splitAt = overflowIdx;
-          const remaining = lines.length - splitAt;
-          if (splitAt - lineIdx >= 2 && remaining === 1 && splitAt - lineIdx > 2) splitAt -= 1;
-          let breakY;
-          if (splitAt <= lineIdx) {
-            // Single line taller than remaining page height: cut cleanly before it if room was used, else step by PAGE_CONTENT_H
-            if (lines[lineIdx].top > originY + 12) {
-              breakY = lines[lineIdx].top - 1;
-              pushSlice(originY, breakY);
-              originY = breakY;
-              continue;
-            }
-            breakY = originY + PAGE_CONTENT_H;
-            pushSlice(originY, breakY);
-            originY = breakY;
-            while (lineIdx < lines.length && lines[lineIdx].bottom <= originY + 1) lineIdx++;
-            continue;
-          }
-          breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2;
-          if (breakY <= originY + 1 || breakY > originY + PAGE_CONTENT_H + 4) {
-            breakY = Math.min(originY + PAGE_CONTENT_H, Math.max(originY + 1, lines[splitAt - 1].bottom));
-          }
-          pushSlice(originY, breakY);
-          originY = breakY;
-          lineIdx = splitAt;
-        }
-      }
-      // Fallback pixel slicing if block still exceeds one page (e.g. tall image/box without line boxes)
-      let pxSafety = 0;
-      while (r.bottom - originY > PAGE_CONTENT_H + 0.5 && pxSafety++ < 500) {
-        pushSlice(originY, originY + PAGE_CONTENT_H);
-        originY += PAGE_CONTENT_H;
-      }
-      sliceStartY = originY;
-      pageStartY = originY;
-      lastBottomY = Math.max(originY, r.bottom);
-      pageBlocks = [blk];
-    }
-
+    const atoms = [];
+    let nextGroupId = 1;
     for (const blk of blocks) {
-      if (blk.matches("hr.page-break")) {
-        if (pageBlocks.length > 0 && sliceStartY !== null) {
-          pushSlice(sliceStartY, Math.max(sliceStartY + 1, lastBottomY));
-          pageStartY = null; lastBottomY = null; pageBlocks = []; sliceStartY = null;
-        }
-        continue;
-      }
       const r = rectOf(blk);
-      if (pageStartY === null) {
-        pageStartY = r.top;
-        if (sliceStartY === null) sliceStartY = r.top;
-        if (r.bottom - sliceStartY > PAGE_CONTENT_H) {
-          sliceOversizedBlock(blk, r);
-        } else {
-          lastBottomY = r.bottom;
-          pageBlocks = [blk];
-        }
+      if (blk.matches("hr.page-break")) {
+        atoms.push({ forcedBreak: true, top: r.top, bottom: r.bottom });
         continue;
       }
-      const originY = sliceStartY !== null ? sliceStartY : pageStartY;
-      if (r.bottom - originY <= PAGE_CONTENT_H) {
-        lastBottomY = Math.max(lastBottomY, r.bottom);
-        pageBlocks.push(blk);
-        continue;
-      }
+      const blkH = r.bottom - r.top;
+      if (blkH <= 0.5) continue;
       const st = getComputedStyle(blk);
       const keepTogether = /^H[1-6]$/.test(blk.tagName) || st.breakInside === "avoid" || st.pageBreakInside === "avoid";
-      const blkH = r.bottom - r.top;
       const splittableTag = blk.tagName === "P" || blk.tagName === "LI" || blk.tagName === "DT" || blk.tagName === "DD" || blk.tagName === "BLOCKQUOTE" || blk.tagName === "PRE";
       const lines = !keepTogether && splittableTag ? getLineBoxes(blk) : [];
-      if (lines.length >= 4 || blkH > PAGE_CONTENT_H) {
-        if (keepTogether && blkH <= PAGE_CONTENT_H) {
-          // fall through to push intact to next page
-        } else if (lines.length >= 4) {
-          let lineIdx = 0;
-          let didSplit = false;
-          let curOrigin = originY;
-          while (lineIdx < lines.length) {
-            let overflowIdx = -1;
-            for (let i = lineIdx; i < lines.length; i++) {
-              if (lines[i].bottom - curOrigin > PAGE_CONTENT_H) { overflowIdx = i; break; }
-            }
-            if (overflowIdx === -1) break;
-            let splitAt = overflowIdx;
-            const remaining = lines.length - splitAt;
-            if (splitAt - lineIdx >= 2 && remaining === 1 && splitAt - lineIdx > 2) splitAt -= 1;
-            if (splitAt - lineIdx < 2) { if (!didSplit) break; splitAt = overflowIdx; }
-            if (splitAt === 0 && !didSplit) break;
-            let breakY = (lines[splitAt - 1].bottom + lines[splitAt].top) / 2;
-            if (breakY <= curOrigin + 1 || breakY > curOrigin + PAGE_CONTENT_H + 4) {
-              breakY = Math.min(curOrigin + PAGE_CONTENT_H, Math.max(curOrigin + 1, lines[splitAt - 1].bottom));
-            }
-            pushSlice(curOrigin, breakY);
-            curOrigin = breakY;
-            pageStartY = lines[splitAt].top;
-            lineIdx = splitAt;
-            didSplit = true;
-          }
-          if (didSplit) {
-            sliceStartY = curOrigin;
-            lastBottomY = Math.max(curOrigin, lines[lines.length - 1].bottom);
-            pageBlocks = [blk];
-            if (lastBottomY - sliceStartY > PAGE_CONTENT_H) {
-              sliceOversizedBlock(blk, { top: sliceStartY, bottom: lastBottomY });
-            }
-            continue;
-          }
+      const gid = nextGroupId++;
+      if (lines.length >= 4 || (blkH > PAGE_CONTENT_H && lines.length >= 2)) {
+        for (let i = 0; i < lines.length; i++) {
+          const top = i === 0 ? Math.min(r.top, lines[i].top) : lines[i].top;
+          const bottom = i === lines.length - 1 ? Math.max(r.bottom, lines[i].bottom) : lines[i].bottom;
+          atoms.push({
+            forcedBreak: false,
+            top,
+            bottom,
+            keepWithNext: false,
+            groupId: gid,
+            lineIdx: i,
+            groupLen: lines.length,
+          });
         }
-      }
-      const pulled = [];
-      while (pageBlocks.length > 1 && pulled.length < 3 && isKeepWithNext(pageBlocks[pageBlocks.length - 1])) {
-        pulled.unshift(pageBlocks.pop());
-      }
-      const breakTarget = pulled.length ? pulled[0] : blk;
-      const prevEndEl = pageBlocks[pageBlocks.length - 1];
-      let breakY = (rectOf(prevEndEl).bottom + rectOf(breakTarget).top) / 2;
-      if (breakY <= originY + 1) breakY = Math.max(originY + 1, rectOf(prevEndEl).bottom);
-      if (breakY > originY + PAGE_CONTENT_H + 4) breakY = originY + PAGE_CONTENT_H;
-      pushSlice(originY, breakY);
-      sliceStartY = breakY;
-      pageStartY = rectOf(breakTarget).top;
-      if (r.bottom - sliceStartY > PAGE_CONTENT_H) {
-        sliceOversizedBlock(blk, r);
       } else {
-        lastBottomY = r.bottom;
-        pageBlocks = [...pulled, blk];
+        atoms.push({
+          forcedBreak: false,
+          top: r.top,
+          bottom: r.bottom,
+          keepWithNext: isKeepWithNext(blk),
+          groupId: gid,
+          lineIdx: 0,
+          groupLen: 1,
+        });
       }
     }
 
-    if (sliceStartY !== null && totalContentH > sliceStartY + 0.5) pushSlice(sliceStartY, totalContentH);
-    const rawSlices = slices.length ? slices : [{ startY: 0, endY: totalContentH }];
-    const finalSlices = [];
-    for (const sl of rawSlices) {
-      let s = sl.startY;
-      const e = sl.endY;
-      if (e <= s) continue;
-      while (e - s > PAGE_CONTENT_H + 1) {
-        finalSlices.push({ startY: s, endY: s + PAGE_CONTENT_H });
-        s += PAGE_CONTENT_H;
-      }
-      if (e > s + 0.5) finalSlices.push({ startY: s, endY: e });
-    }
-    if (!finalSlices.length) finalSlices.push({ startY: 0, endY: totalContentH });
-    slices.length = 0;
-    finalSlices.forEach((s) => slices.push(s));
+    const slices = computePageSlices(atoms, PAGE_CONTENT_H, totalContentH);
 
     const baseClone = docMainEl.cloneNode(true);
     baseClone.removeAttribute("id");

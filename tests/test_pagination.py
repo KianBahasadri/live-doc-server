@@ -528,6 +528,171 @@ class TestLiveServerPagination(unittest.TestCase):
                     )
                     assert_text_conservation(self, self.cdp, label=f"gen-{seed}-cons")
 
+    def test_no_blank_pages_at_margin_boundaries(self):
+        with self.subTest("exact-margin-boundary"):
+            # Letter paper (1056px) minus default 1in (96px) top & bottom margins => PAGE_CONTENT_H = 864px
+            for offset in (-3, -2, -1, 0):
+                spacer_h = 864 + offset - 24
+                body = (
+                    f'<p style="height: 24px; line-height: 24px; margin: 0;" data-probe="lead">Lead line {offset}.</p>'
+                    f'<div style="height: {spacer_h}px; margin: 0 0 12px; display: flex; align-items: flex-end;" data-probe="sp">'
+                    f'<p style="margin: 0;">Spacer bottom line {offset}.</p></div>'
+                    + "".join(
+                        f'<p style="margin: 0 0 12px;" data-probe="after-{i}">Synthetic boundary paragraph {i} with plain test text.</p>'
+                        for i in range(1, 22)
+                    )
+                )
+                fixture_dir = write_fixture(self.tmp_root, f"margin-bnd-{offset}", body)
+                with running_server(fixture_dir) as (url, _port, _proc, _stderr):
+                    self.cdp.navigate(f"{url}/?rev=clean")
+                    turn_pages_on(self.cdp)
+                    assert_pagination_integrity(
+                        self,
+                        self.cdp,
+                        expect_probes=["lead", "after-1", "after-21"],
+                        require_exact_one_sheet_for_probes=False,
+                        require_fully_visible=False,
+                        label=f"margin-bnd-{offset}",
+                    )
+                    assert_text_conservation(self, self.cdp, label=f"margin-bnd-{offset}-cons")
+
+        with self.subTest("script-layout-settings-sweep"):
+            speeches = []
+            for i in range(1, 91):
+                if i in (22, 61):
+                    speeches.append(
+                        f'<div class="speech speech-annotated" data-probe="ann-{i}">'
+                        f'<div class="speech-lines">SPEAKER {i}<br>Synthetic verse line one for layout testing.<br>Synthetic verse line two for layout testing.</div>'
+                        f'<aside class="scan-box">Note:<br>stress pattern check line<br>(11 syllables, example)</aside>'
+                        f'</div>'
+                    )
+                else:
+                    speeches.append(
+                        f'<p class="speech" data-probe="sp-{i}">SPEAKER {i}<br>'
+                        f'Synthetic dialogue line alpha beta gamma delta.<br>'
+                        f'Synthetic dialogue line epsilon zeta eta theta.</p>'
+                    )
+            extra_css = (
+                ".script-body { margin-top: 8px; }"
+                ".speech { margin: 0.45rem 0; line-height: 1.42; }"
+                ".speech-annotated { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 1rem; align-items: center; break-inside: avoid; page-break-inside: avoid; }"
+                ".scan-box { border: 1px solid #d1d5db; padding: 0.5rem 0.75rem; font-size: 10.5pt; line-height: 1.4; }"
+            )
+            body = f'<div class="script-body">{"".join(speeches)}</div>'
+            fixture_dir = write_fixture(self.tmp_root, "script-sweep", body, extra_css=extra_css)
+            with running_server(fixture_dir) as (url, _port, _proc, _stderr):
+                self.cdp.navigate(f"{url}/?rev=clean")
+                self.cdp.wait_until(lambda: self.cdp.eval_json("!!document.getElementById('__page_breaks_btn')"), "ready", timeout=10)
+                combos = [
+                    ("11", "0.85"),
+                    ("12", "0.85"),
+                    ("13", "0.85"),
+                    ("12", "0.5"),
+                    ("12", "1.0"),
+                    ("11", "0.5"),
+                ]
+                for size_val, margin_val in combos:
+                    self.cdp.eval_json(
+                        f"""(() => {{
+                            if (document.body.classList.contains('__show_page_breaks')) {{
+                                document.getElementById('__page_breaks_btn').click();
+                            }}
+                            const sz = document.getElementById('__ps_size');
+                            const mg = document.getElementById('__ps_margin');
+                            sz.value = {size_val!r};
+                            sz.dispatchEvent(new Event('input', {{bubbles: true}}));
+                            sz.dispatchEvent(new Event('change', {{bubbles: true}}));
+                            mg.value = {margin_val!r};
+                            mg.dispatchEvent(new Event('input', {{bubbles: true}}));
+                            mg.dispatchEvent(new Event('change', {{bubbles: true}}));
+                            return true;
+                        }})()"""
+                    )
+                    turn_pages_on(self.cdp)
+                    assert_pagination_integrity(
+                        self,
+                        self.cdp,
+                        expect_probes=["sp-1", "ann-22", "ann-61", "sp-90"],
+                        require_exact_one_sheet_for_probes=False,
+                        require_fully_visible=False,
+                        label=f"script-{size_val}-{margin_val}",
+                    )
+
+        with self.subTest("pure-slicer-fuzz"):
+            fixture_dir = write_fixture(self.tmp_root, "slicer-fuzz", "<p>Stub.</p>")
+            with running_server(fixture_dir) as (url, _port, _proc, _stderr):
+                self.cdp.navigate(f"{url}/?rev=clean")
+                self.cdp.wait_until(lambda: self.cdp.eval_json("typeof window.__liveDocComputePageSlices === 'function'"), "slicer exposed", timeout=10)
+                errors = self.cdp.eval_json(r"""(() => {
+                    const fn = window.__liveDocComputePageSlices;
+                    const errs = [];
+                    function check(name, atoms, cap, docH) {
+                        const slices = fn(atoms, cap, docH);
+                        if (!slices.length) { errs.push(name + ': empty slices'); return; }
+                        for (let i = 0; i < slices.length; i++) {
+                            const s = slices[i];
+                            const h = s.endY - s.startY;
+                            if (h > cap + 0.5) errs.push(name + ': slice ' + i + ' exceeds cap (' + h.toFixed(2) + ' > ' + cap + ')');
+                            if (h <= 0.5) errs.push(name + ': slice ' + i + ' non-positive (' + h.toFixed(2) + ')');
+                        }
+                        for (const a of atoms) {
+                            if (a.forcedBreak) continue;
+                            const mid = Math.max(0, Math.min(docH - 0.1, (a.top + a.bottom) / 2));
+                            const covered = slices.some((s) => mid >= s.startY - 0.5 && mid <= s.endY + 0.5);
+                            if (!covered) errs.push(name + ': uncovered atom [' + a.top + ',' + a.bottom + ']');
+                        }
+                    }
+
+                    // Sweep margin gaps 0..15px right around cap boundary
+                    const cap = 500;
+                    for (let gap = 0; gap <= 15; gap++) {
+                        for (let endOff = -4; endOff <= 1; endOff++) {
+                            const b1 = cap + endOff;
+                            const atoms = [
+                                { forcedBreak: false, top: 0, bottom: b1, keepWithNext: false, groupId: 1, lineIdx: 0, groupLen: 1 },
+                                { forcedBreak: false, top: b1 + gap, bottom: b1 + gap + 60, keepWithNext: false, groupId: 2, lineIdx: 0, groupLen: 1 },
+                                { forcedBreak: false, top: b1 + gap + 72, bottom: b1 + gap + 132, keepWithNext: false, groupId: 3, lineIdx: 0, groupLen: 1 },
+                            ];
+                            check('gap-' + gap + '-off-' + endOff, atoms, cap, b1 + gap + 132);
+                        }
+                    }
+
+                    // Leading/consecutive/trailing forced breaks
+                    check('forced-breaks', [
+                        { forcedBreak: true, top: 0, bottom: 2 },
+                        { forcedBreak: false, top: 10, bottom: 80, keepWithNext: false, groupId: 1, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: true, top: 90, bottom: 92 },
+                        { forcedBreak: true, top: 95, bottom: 97 },
+                        { forcedBreak: false, top: 105, bottom: 180, keepWithNext: false, groupId: 2, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: true, top: 190, bottom: 192 },
+                    ], 400, 200);
+
+                    // Oversized single block
+                    check('oversized', [
+                        { forcedBreak: false, top: 0, bottom: 1250, keepWithNext: false, groupId: 1, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: false, top: 1262, bottom: 1320, keepWithNext: false, groupId: 2, lineIdx: 0, groupLen: 1 },
+                    ], 400, 1320);
+
+                    // keepWithNext chain at boundary
+                    check('kwn-chain', [
+                        { forcedBreak: false, top: 0, bottom: 350, keepWithNext: false, groupId: 1, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: false, top: 360, bottom: 390, keepWithNext: true, groupId: 2, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: false, top: 398, bottom: 425, keepWithNext: false, groupId: 3, lineIdx: 0, groupLen: 1 },
+                    ], 400, 425);
+
+                    // 4-line widow/orphan group
+                    check('widow-orphan', [
+                        { forcedBreak: false, top: 0, bottom: 365, keepWithNext: false, groupId: 1, lineIdx: 0, groupLen: 1 },
+                        { forcedBreak: false, top: 375, bottom: 395, keepWithNext: false, groupId: 2, lineIdx: 0, groupLen: 4 },
+                        { forcedBreak: false, top: 397, bottom: 417, keepWithNext: false, groupId: 2, lineIdx: 1, groupLen: 4 },
+                        { forcedBreak: false, top: 419, bottom: 439, keepWithNext: false, groupId: 2, lineIdx: 2, groupLen: 4 },
+                        { forcedBreak: false, top: 441, bottom: 461, keepWithNext: false, groupId: 2, lineIdx: 3, groupLen: 4 },
+                    ], 400, 461);
+
+                    return errs;
+                })()""")
+                self.assertEqual(errors, [], f"pure slicer fuzz failures: {errors[:10]}")
+
 
 if __name__ == "__main__":
     unittest.main()
