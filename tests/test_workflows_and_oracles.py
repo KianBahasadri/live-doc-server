@@ -745,6 +745,95 @@ class TestWorkflowsAndOracles(unittest.TestCase):
             self.assertTrue(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
             self.assertEqual(self.cdp.exceptions, [])
 
+    def test_pdf_smart_dark_preserves_dark_slides_and_photos(self):
+        pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+        proj = self._make_project(
+            "pdf-smart-dark",
+            "<p>Draft</p>",
+            materials={"slides.pdf": pdf_bytes},
+        )
+        with running_server(proj) as (url, _port, _proc, _stderr):
+            self.cdp.navigate(f"{url}/")
+            wait_ready(self.cdp)
+            self.cdp.eval_json("""(() => {
+                localStorage.setItem('live_doc_prefs_v2', JSON.stringify({ themeMode: 'dark' }));
+                return true;
+            })()""")
+            self.cdp.navigate(f"{url}/__pdf_viewer?src=/materials/slides.pdf")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("Boolean(window.__pdfSmartDark && document.getElementById('theme_flip_btn'))"),
+                "pdf viewer loaded with smart-dark helper",
+            )
+            self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.pdfTheme"), "smart-dark")
+
+            res = self.cdp.eval_json("""(() => {
+                const { applySmartDarkToCanvas, isPhotographicRegion } = window.__pdfSmartDark;
+
+                // 1) Light slide (#ece9e5 bg, black ink, and a masked gold photo block on the right)
+                const c1 = document.createElement('canvas');
+                c1.width = 200; c1.height = 100;
+                const ctx1 = c1.getContext('2d', { willReadFrequently: true });
+                ctx1.fillStyle = '#ece9e5';
+                ctx1.fillRect(0, 0, 200, 100);
+                ctx1.fillStyle = '#111111';
+                ctx1.fillRect(10, 10, 40, 20);
+                ctx1.fillStyle = '#d49b38';
+                ctx1.fillRect(130, 0, 70, 100);
+                const mask1 = new Uint8Array(200 * 100);
+                for (let y = 0; y < 100; y++) {
+                    for (let x = 130; x < 200; x++) mask1[y * 200 + x] = 255;
+                }
+                const photoImg = ctx1.getImageData(130, 0, 70, 100).data;
+                const isPhoto = isPhotographicRegion(photoImg, 70, 100, mask1, 130, 0, 200, 0.35);
+                const mode1 = applySmartDarkToCanvas(c1, ctx1, mask1);
+                const bg1 = Array.from(ctx1.getImageData(80, 50, 1, 1).data.slice(0, 3));
+                const ink1 = Array.from(ctx1.getImageData(20, 20, 1, 1).data.slice(0, 3));
+                const ph1 = Array.from(ctx1.getImageData(160, 50, 1, 1).data.slice(0, 3));
+
+                // 2) Already-dark slide (#101215 bg, white text) MUST stay dark (never invert to white!)
+                const c2 = document.createElement('canvas');
+                c2.width = 200; c2.height = 100;
+                const ctx2 = c2.getContext('2d', { willReadFrequently: true });
+                ctx2.fillStyle = '#101215';
+                ctx2.fillRect(0, 0, 200, 100);
+                ctx2.fillStyle = '#f5f5f5';
+                ctx2.fillRect(10, 10, 40, 20);
+                const mode2 = applySmartDarkToCanvas(c2, ctx2, new Uint8Array(200 * 100));
+                const bg2 = Array.from(ctx2.getImageData(100, 50, 1, 1).data.slice(0, 3));
+                const ink2 = Array.from(ctx2.getImageData(20, 20, 1, 1).data.slice(0, 3));
+
+                // 3) Full-page white monochrome scan (textbook scan) is NOT treated as a photo -> gets dark-themed
+                const scanMask = new Uint8Array(200 * 100).fill(255);
+                const c3 = document.createElement('canvas');
+                c3.width = 200; c3.height = 100;
+                const ctx3 = c3.getContext('2d', { willReadFrequently: true });
+                ctx3.fillStyle = '#ffffff';
+                ctx3.fillRect(0, 0, 200, 100);
+                ctx3.fillStyle = '#111111';
+                ctx3.fillRect(10, 10, 100, 10);
+                const scanIsPhoto = isPhotographicRegion(ctx3.getImageData(0, 0, 200, 100).data, 200, 100, scanMask, 0, 0, 200, 1.0);
+
+                return { isPhoto, mode1, bg1, ink1, ph1, mode2, bg2, ink2, scanIsPhoto };
+            })()""")
+
+            self.assertTrue(res["isPhoto"])
+            self.assertEqual(res["mode1"], "smart-dark")
+            self.assertLess(max(res["bg1"]), 60, f"Light slide bg should become dark slate, got {res['bg1']}")
+            self.assertGreater(min(res["ink1"]), 190, f"Dark ink should become crisp light ink, got {res['ink1']}")
+            self.assertEqual(res["ph1"], [212, 155, 56], "Masked photo must stay bit-for-bit uninverted")
+
+            self.assertEqual(res["mode2"], "already-dark")
+            self.assertEqual(res["bg2"], [16, 18, 21], "Already-dark slide must NOT invert to white")
+            self.assertEqual(res["ink2"], [245, 245, 245])
+            self.assertFalse(res["scanIsPhoto"], "Full-page monochrome scan should still dark-theme")
+
+            # Toolbar toggle switches between smart-dark and original while preserving site dark chrome
+            self.cdp.click_element("#theme_flip_btn")
+            self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.pdfTheme"), "original")
+            self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.theme"), "dark")
+            self.cdp.click_element("#theme_flip_btn")
+            self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.pdfTheme"), "smart-dark")
+
 
 if __name__ == "__main__":
     unittest.main()

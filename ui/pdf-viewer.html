@@ -136,9 +136,8 @@
     flex-shrink: 0;
     overflow: hidden;
   }
-  body.dark .pdf-page { background: #11171b; border-color: var(--line); }
+  body.dark .pdf-page { background: #14191e; border-color: var(--line); }
   .pdf-page canvas { display: block; width: 100%; height: 100%; }
-  body.dark .pdf-page canvas { filter: invert(0.92) hue-rotate(180deg) brightness(0.94) contrast(0.96); }
   .pdf-page .textLayer { position: absolute; inset: 0; line-height: 1; opacity: 1; }
   .pdf-page .textLayer ::selection { background: var(--sel-bg); color: transparent; }
   .pdf-page .annot-layer { position: absolute; inset: 0; pointer-events: none; }
@@ -267,27 +266,35 @@
 
   let siteDark = false;
   let invertTheme = false;
+  let useSmartDark = false;
+  let activePdfReady = false;
   try { invertTheme = localStorage.getItem(INVERT_KEY) === "1"; } catch {}
 
-  function applyEffectiveTheme() {
+  function applyEffectiveTheme(rerenderPages = false) {
+    const prevSmartDark = useSmartDark;
     const dark = invertTheme ? !siteDark : siteDark;
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    document.documentElement.classList.toggle("dark", dark);
-    document.body.classList.toggle("dark", dark);
+    useSmartDark = dark;
+    document.documentElement.dataset.theme = siteDark ? "dark" : "light";
+    document.documentElement.dataset.pdfTheme = useSmartDark ? "smart-dark" : "original";
+    document.documentElement.classList.toggle("dark", siteDark);
+    document.body.classList.toggle("dark", siteDark);
+    document.body.classList.toggle("pdf-smart-dark", useSmartDark);
     if (themeFlipBtn) {
       themeFlipBtn.classList.toggle("active", invertTheme);
       themeFlipBtn.setAttribute("aria-pressed", invertTheme ? "true" : "false");
-      const nextMode = dark ? "light" : "dark";
-      const label = dark ? "Light" : "Dark";
-      themeFlipBtn.title = invertTheme
-        ? `Match site theme (${siteDark ? "dark" : "light"})`
-        : `Switch resource to opposite of site theme (${nextMode})`;
+      const label = useSmartDark ? "Original" : "Dark";
+      themeFlipBtn.title = useSmartDark
+        ? "Show original unmodified PDF colors"
+        : "Enable smart dark mode (adapts light pages, preserves photos and dark slides)";
       themeFlipBtn.setAttribute("aria-label", themeFlipBtn.title);
       if (themeFlipLabel) themeFlipLabel.textContent = label;
       if (themeFlipIcon) {
         const useEl = themeFlipIcon.querySelector("use");
-        if (useEl) useEl.setAttribute("href", dark ? "#lucide-sun" : "#lucide-moon");
+        if (useEl) useEl.setAttribute("href", useSmartDark ? "#lucide-sun" : "#lucide-moon");
       }
+    }
+    if (rerenderPages && activePdfReady && prevSmartDark !== useSmartDark) {
+      rerenderVisiblePagesForTheme();
     }
   }
 
@@ -306,7 +313,7 @@
     return !!(pdfPrefersDark && pdfPrefersDark.matches);
   }
   siteDark = resolveSiteDark();
-  applyEffectiveTheme();
+  applyEffectiveTheme(false);
 
   if (themeFlipBtn) {
     themeFlipBtn.addEventListener("click", () => {
@@ -315,34 +322,188 @@
         if (invertTheme) localStorage.setItem(INVERT_KEY, "1");
         else localStorage.removeItem(INVERT_KEY);
       } catch {}
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     });
   }
   if (pdfPrefersDark && pdfPrefersDark.addEventListener) {
     pdfPrefersDark.addEventListener("change", () => {
       siteDark = resolveSiteDark();
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     });
   }
   window.addEventListener("message", (ev) => {
     if (ev.origin !== window.location.origin) return;
     if (ev.data && ev.data.type === "live-mat-dark") {
       siteDark = !!ev.data.dark;
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     } else if (ev.data && ev.data.type === "live-doc-theme") {
       siteDark = ev.data.resolved === "dark";
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     }
   });
   window.addEventListener("storage", (ev) => {
     if (ev.key === PREFS_KEY || ev.key === LEGACY_DARK_KEY) {
       siteDark = resolveSiteDark();
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     } else if (ev.key === INVERT_KEY) {
       invertTheme = ev.newValue === "1";
-      applyEffectiveTheme();
+      applyEffectiveTheme(true);
     }
   });
+
+  // Precomputed LUT mapping neutral light luminance [0..255] -> dark slate palette (#13191d .. #e5ebee)
+  const NEUTRAL_R = new Uint8ClampedArray(256);
+  const NEUTRAL_G = new Uint8ClampedArray(256);
+  const NEUTRAL_B = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    const t = 1 - v / 255; // 0 = white paper, 1 = black ink
+    // Gentle curve: keeps light warm/cream backgrounds cleanly dark without crushing mid-grays
+    const c = Math.pow(t, 0.92);
+    NEUTRAL_R[v] = Math.round(19 + c * 210);
+    NEUTRAL_G[v] = Math.round(25 + c * 210);
+    NEUTRAL_B[v] = Math.round(29 + c * 209);
+  }
+
+  function hslToRgb(h, s, l) {
+    if (s <= 0.001) {
+      const v = Math.round(l * 255);
+      return [v, v, v];
+    }
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const hue2rgb = (t) => {
+      let x = t;
+      if (x < 0) x += 1;
+      if (x > 1) x -= 1;
+      if (x < 1 / 6) return p + (q - p) * 6 * x;
+      if (x < 1 / 2) return q;
+      if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+      return p;
+    };
+    return [
+      Math.round(hue2rgb(h + 1 / 3) * 255),
+      Math.round(hue2rgb(h) * 255),
+      Math.round(hue2rgb(h - 1 / 3) * 255),
+    ];
+  }
+
+  function isPhotographicRegion(data, rw, rh, mask, x0, y0, fullW, areaRatio) {
+    let total = 0;
+    let colorful = 0;
+    let pureWhite = 0;
+    const step = Math.max(1, Math.floor(Math.sqrt((rw * rh) / 900)));
+    for (let ry = 0; ry < rh; ry += step) {
+      const rowOff = (y0 + ry) * fullW + x0;
+      for (let rx = 0; rx < rw; rx += step) {
+        if (!mask[rowOff + rx]) continue;
+        const idx = (ry * rw + rx) * 4;
+        const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+        const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        total++;
+        if (maxC - minC > 22) colorful++;
+        if (minC > 236) pureWhite++;
+      }
+    }
+    if (total < 16) return false;
+    const colorFrac = colorful / total;
+    const whiteFrac = pureWhite / total;
+    // Full-page scanned textbook pages (low color, mostly white) should invert; full-bleed color photos should not
+    if (areaRatio >= 0.85) {
+      return colorFrac >= 0.14;
+    }
+    // Embedded monochrome black-on-pure-white diagrams/text boxes invert nicely with the slide
+    if (colorFrac < 0.03 && whiteFrac > 0.62) {
+      return false;
+    }
+    return true;
+  }
+
+  function applySmartDarkToCanvas(canvas, ctx, photoMask) {
+    const w = canvas.width;
+    const h = canvas.height;
+    if (w <= 0 || h <= 0) return "original";
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+
+    // 1. Measure background luminance ONLY on non-photo pixels so dark slides stay untouched
+    const lums = [];
+    const stride = Math.max(1, Math.floor(Math.sqrt((w * h) / 2500)));
+    for (let y = 0; y < h; y += stride) {
+      const row = y * w;
+      for (let x = 0; x < w; x += stride) {
+        if (photoMask && photoMask[row + x]) continue;
+        const i = (row + x) * 4;
+        lums.push((0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255);
+      }
+    }
+    if (lums.length < 16) {
+      // Page is almost entirely a preserved photo -> do not invert
+      return "already-dark";
+    }
+    lums.sort((a, b) => a - b);
+    const medLum = lums[Math.floor(lums.length * 0.5)];
+    const p75Lum = lums[Math.floor(lums.length * 0.75)];
+    if (medLum < 0.52 && p75Lum < 0.62) {
+      // Slide/page is ALREADY dark (e.g. black/charcoal/dark-slate slides): keep 100% original!
+      return "already-dark";
+    }
+
+    // 2. Light page -> perceptual dark theme for non-photo pixels, preserving masked photos smoothly
+    const totalPx = w * h;
+    for (let p = 0; p < totalPx; p++) {
+      const mVal = photoMask ? photoMask[p] : 0;
+      if (mVal >= 250) continue;
+      const i = p * 4;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const chroma = maxC - minC;
+
+      let dr, dg, db;
+      if (chroma <= 24) {
+        // Near-neutral paper/ink/grays -> smooth cool dark slate matching app palette
+        const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+        dr = NEUTRAL_R[lum];
+        dg = NEUTRAL_G[lum];
+        db = NEUTRAL_B[lum];
+      } else {
+        // Colored text, links, highlights, and vector shapes -> invert lightness while preserving exact hue
+        const rn = r / 255, gn = g / 255, bn = b / 255;
+        const maxN = maxC / 255, minN = minC / 255;
+        const d = maxN - minN;
+        const l = (maxN + minN) * 0.5;
+        const s = d === 0 ? 0 : (l > 0.5 ? d / (2 - maxN - minN) : d / (maxN + minN));
+        let hVal = 0;
+        if (maxN === rn) hVal = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+        else if (maxN === gn) hVal = ((bn - rn) / d + 2) / 6;
+        else hVal = ((rn - gn) / d + 4) / 6;
+
+        // Map lightness [0..1] -> [0.90 .. 0.10] and gently tame harsh saturation
+        const newL = 0.10 + (1 - l) * 0.80;
+        const newS = Math.min(0.85, s * 0.92);
+        [dr, dg, db] = hslToRgb(hVal, newS, newL);
+      }
+
+      if (mVal > 0) {
+        // Smooth anti-aliased edge blend along curved/diagonal clip boundaries
+        const keep = mVal / 255;
+        const inv = 1 - keep;
+        data[i] = Math.round(r * keep + dr * inv);
+        data[i + 1] = Math.round(g * keep + dg * inv);
+        data[i + 2] = Math.round(b * keep + db * inv);
+      } else {
+        data[i] = dr;
+        data[i + 1] = dg;
+        data[i + 2] = db;
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return "smart-dark";
+  }
+
+  window.__pdfSmartDark = { applySmartDarkToCanvas, isPhotographicRegion };
 
   function showFallback(reason) {
     scrollEl.style.display = "none";
@@ -416,26 +577,168 @@
       await task.promise;
     } catch {}
   }
+  function rerenderVisiblePagesForTheme() {
+    if (!pdfDoc) return;
+    renderGen += 1;
+    for (const entry of pages) {
+      if (entry.renderTask) { try { entry.renderTask.cancel(); } catch {} entry.renderTask = null; }
+      entry.canvasGen = -1;
+    }
+    observePages();
+  }
   async function renderPage(entry, gen) {
     if (!pdfDoc || entry.canvasGen === gen) return;
     if (entry.renderTask) { try { entry.renderTask.cancel(); } catch {} entry.renderTask = null; }
     entry.canvasGen = gen;
+    const wantSmartDark = useSmartDark;
     try {
       const page = await pdfDoc.getPage(entry.num);
       if (gen !== renderGen) return;
       const viewport = page.getViewport({ scale });
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      entry.canvas.width = Math.floor(viewport.width * dpr);
-      entry.canvas.height = Math.floor(viewport.height * dpr);
+      const cw = Math.floor(viewport.width * dpr);
+      const ch = Math.floor(viewport.height * dpr);
+      entry.canvas.width = cw;
+      entry.canvas.height = ch;
       entry.canvas.style.width = viewport.width + "px";
       entry.canvas.style.height = viewport.height + "px";
-      const ctx = entry.canvas.getContext("2d", { alpha: false });
+      const ctx = entry.canvas.getContext("2d", { alpha: false, willReadFrequently: wantSmartDark });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      let photoMask = null;
+      const origDraw = ctx.drawImage.bind(ctx);
+      if (wantSmartDark && cw > 0 && ch > 0) {
+        photoMask = new Uint8Array(cw * ch);
+        ctx.drawImage = function(...args) {
+          const img = args[0];
+          const m = ctx.getTransform();
+          let dx = 0, dy = 0, dw = (img && (img.width || img.naturalWidth)) || 0, dh = (img && (img.height || img.naturalHeight)) || 0;
+          if (args.length === 3) { dx = args[1]; dy = args[2]; }
+          else if (args.length === 5) { dx = args[1]; dy = args[2]; dw = args[3]; dh = args[4]; }
+          else if (args.length === 9) { dx = args[5]; dy = args[6]; dw = args[7]; dh = args[8]; }
+
+          const pts = [
+            [dx, dy], [dx + dw, dy], [dx, dy + dh], [dx + dw, dy + dh]
+          ].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+          const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+          const x1 = Math.min(cw, Math.ceil(Math.max(...xs)));
+          const y1 = Math.min(ch, Math.ceil(Math.max(...ys)));
+          const rw = x1 - x0;
+          const rh = y1 - y0;
+          const areaRatio = (rw * rh) / (cw * ch);
+
+          if (rw < 24 || rh < 24) {
+            return origDraw(...args);
+          }
+
+          let before = null;
+          try { before = ctx.getImageData(x0, y0, rw, rh); } catch {}
+          const ret = origDraw(...args);
+          if (!before) return ret;
+
+          try {
+            const after = ctx.getImageData(x0, y0, rw, rh);
+            // Probe exact active clip path with two complementary solid fills (zero mid-gray or color blind spots)
+            ctx.save();
+            ctx.globalCompositeOperation = "source-over";
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "#ff00ff";
+            ctx.fillRect(dx, dy, dw, dh);
+            const probeM = ctx.getImageData(x0, y0, rw, rh);
+            ctx.fillStyle = "#00ff00";
+            ctx.fillRect(dx, dy, dw, dh);
+            const probeG = ctx.getImageData(x0, y0, rw, rh);
+            ctx.restore();
+            ctx.putImageData(after, x0, y0);
+
+            const bData = before.data;
+            const aData = after.data;
+            const mData = probeM.data;
+            const gData = probeG.data;
+            // Detect transparent-corner images so transparent borders do not freeze light slide backgrounds
+            let insideClip = 0, unchangedInClip = 0;
+            const stepCheck = Math.max(1, Math.floor(Math.sqrt((rw * rh) / 400)));
+            for (let ry = 0; ry < rh; ry += stepCheck) {
+              for (let rx = 0; rx < rw; rx += stepCheck) {
+                const k = (ry * rw + rx) * 4;
+                const dM = Math.abs(mData[k] - aData[k]) + Math.abs(mData[k + 1] - aData[k + 1]) + Math.abs(mData[k + 2] - aData[k + 2]);
+                const dG = Math.abs(gData[k] - aData[k]) + Math.abs(gData[k + 1] - aData[k + 1]) + Math.abs(gData[k + 2] - aData[k + 2]);
+                if (dM > 16 || dG > 16) {
+                  insideClip++;
+                  if (Math.abs(aData[k] - bData[k]) + Math.abs(aData[k + 1] - bData[k + 1]) + Math.abs(aData[k + 2] - bData[k + 2]) <= 3) {
+                    unchangedInClip++;
+                  }
+                }
+              }
+            }
+            const likelyHasAlphaBg = insideClip > 20 && (unchangedInClip / insideClip) > 0.22;
+
+            const tempMask = new Uint8Array(cw * ch);
+            for (let ry = 0; ry < rh; ry++) {
+              const rowBase = (y0 + ry) * cw + x0;
+              for (let rx = 0; rx < rw; rx++) {
+                const k = (ry * rw + rx) * 4;
+                // Compute exact fractional clip coverage from the brighter contrast probe
+                const denomM = (255 - aData[k]) + aData[k + 1] + (255 - aData[k + 2]);
+                const denomG = aData[k] + (255 - aData[k + 1]) + aData[k + 2];
+                let cov = 0;
+                if (denomM >= denomG && denomM > 0) {
+                  const numM = Math.abs(mData[k] - aData[k]) + Math.abs(mData[k + 1] - aData[k + 1]) + Math.abs(mData[k + 2] - aData[k + 2]);
+                  cov = Math.min(1, numM / denomM);
+                } else if (denomG > 0) {
+                  const numG = Math.abs(gData[k] - aData[k]) + Math.abs(gData[k + 1] - aData[k + 1]) + Math.abs(gData[k + 2] - aData[k + 2]);
+                  cov = Math.min(1, numG / denomG);
+                }
+                if (cov < 0.05) continue;
+                if (likelyHasAlphaBg) {
+                  const changeDelta =
+                    Math.abs(aData[k] - bData[k]) +
+                    Math.abs(aData[k + 1] - bData[k + 1]) +
+                    Math.abs(aData[k + 2] - bData[k + 2]);
+                  if (changeDelta <= 4) continue;
+                }
+                tempMask[rowBase + rx] = Math.round(cov * 255);
+              }
+            }
+
+            if (isPhotographicRegion(aData, rw, rh, tempMask, x0, y0, cw, areaRatio)) {
+              for (let ry = 0; ry < rh; ry++) {
+                const rowBase = (y0 + ry) * cw + x0;
+                for (let rx = 0; rx < rw; rx++) {
+                  const v = tempMask[rowBase + rx];
+                  if (v > photoMask[rowBase + rx]) photoMask[rowBase + rx] = v;
+                }
+              }
+            }
+          } catch {}
+          return ret;
+        };
+      }
+
       const task = page.render({ canvasContext: ctx, viewport });
       entry.renderTask = task;
-      await task.promise;
+      try {
+        await task.promise;
+      } finally {
+        ctx.drawImage = origDraw;
+      }
       if (gen !== renderGen) return;
       entry.renderTask = null;
+
+      if (wantSmartDark) {
+        try {
+          const appliedMode = applySmartDarkToCanvas(entry.canvas, ctx, photoMask);
+          entry.el.dataset.pageMode = appliedMode;
+        } catch {
+          entry.el.dataset.pageMode = "original";
+        }
+      } else {
+        entry.el.dataset.pageMode = "original";
+      }
+
       await Promise.all([renderTextLayer(entry, page, viewport, gen), renderAnnotations(entry, page, viewport)]);
     } catch (e) {
       if (e && e.name === "RenderingCancelledException") return;
@@ -560,6 +863,7 @@
         pages.push({ num: i, el, canvas, textLayer, annotLayer, baseW: vp.width, baseH: vp.height, canvasGen: -1, textGen: -1, renderTask: null });
       }
       pageInput.max = String(numPages);
+      activePdfReady = true;
       updateControls(); observePages();
       setTimeout(() => fillRemainingTextLayers(renderGen), 450);
     } catch (err) {

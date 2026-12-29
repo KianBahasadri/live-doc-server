@@ -103,6 +103,13 @@ MUTANTS = [
         "replacement": "  // mutated: leave previous project's pagesOn active",
         "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_pages_mode_is_scoped_per_assignment",
     },
+    {
+        "name": "invert_already_dark_pdf_slides",
+        "file": "ui/pdf-viewer.html",
+        "target": '    if (medLum < 0.52 && p75Lum < 0.62) {\n      // Slide/page is ALREADY dark (e.g. black/charcoal/dark-slate slides): keep 100% original!\n      return "already-dark";\n    }',
+        "replacement": "    // mutated: blindly invert already-dark slides too",
+        "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_pdf_smart_dark_preserves_dark_slides_and_photos",
+    },
 ]
 
 
