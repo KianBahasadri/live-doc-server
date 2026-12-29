@@ -17,7 +17,7 @@ TESTS_DIR = ROOT / "tests"
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run live-doc-server test suite")
     parser.add_argument("--require-browser", action="store_true", help="Fail if any test is skipped")
-    parser.add_argument("--min-tests", type=int, default=35, help="Minimum expected test count")
+    parser.add_argument("--min-tests", type=int, default=50, help="Minimum expected test count")
     parser.add_argument("-q", "--quiet", action="store_true", help="Less verbose output")
     args = parser.parse_args()
 

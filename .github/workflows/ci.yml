@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install system tools (poppler, Pillow, Chromium)
+      - name: Install system tools (poppler, Pillow, Chromium, Firefox)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils python3-pil
@@ -30,9 +30,20 @@ jobs:
           if ! command -v google-chrome >/dev/null && ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
             sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
           fi
+          if ! command -v firefox >/dev/null; then
+            sudo apt-get install -y --no-install-recommends firefox
+          fi
 
       - name: Run full test suite (require browser, zero skips)
-        run: python3 run_tests.py --require-browser
+        run: python3 run_tests.py --require-browser --min-tests 50
 
       - name: Run mutation checks
         run: python3 scripts/run_mutation_check.py
+
+      - name: Upload visual diffs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diffs
+          path: /tmp/live-doc-visual-diffs
+          if-no-files-found: ignore

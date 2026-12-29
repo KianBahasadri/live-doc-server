@@ -192,9 +192,12 @@ UI_INJECT_TEMPLATE = r"""
   html, body {
     overflow-x: hidden !important;
   }
-  html:has(body.__zoom_overflow),
-  body.__zoom_overflow {
+  html:has(body.__zoom_overflow) {
     overflow-x: auto !important;
+  }
+  body.__zoom_overflow {
+    overflow-x: visible !important;
+    min-width: max-content !important;
   }
 
   body {
@@ -3095,8 +3098,14 @@ __PROJECT_BAR_HTML__
     }
   }
 
-  function queueToastAcrossReload(message, tone = "neutral") {
+  function setPendingToast(message, tone = "neutral") {
     try { sessionStorage.setItem(PENDING_TOAST_KEY, JSON.stringify({ message, tone })); } catch {}
+  }
+  function clearPendingToast() {
+    try { sessionStorage.removeItem(PENDING_TOAST_KEY); } catch {}
+  }
+  function queueToastAcrossReload(message, tone = "neutral") {
+    setPendingToast(message, tone);
     showToast(message, tone);
   }
   function flushPendingToast() {
@@ -3492,6 +3501,7 @@ __PROJECT_BAR_HTML__
       if (!pendingDeleteId) return;
       const cid = pendingDeleteId;
       pendingDeleteId = null;
+      setPendingToast("Comment deleted", "good");
       const resp = await fetch(`${API_BASE}/__comments/${encodeURIComponent(cid)}`, { method: "DELETE" });
       closeModal(confirmDeleteDialog);
       if (resp.ok) {
@@ -3499,6 +3509,7 @@ __PROJECT_BAR_HTML__
         renderComments();
         queueToastAcrossReload("Comment deleted", "good");
       } else {
+        clearPendingToast();
         showToast("Could not delete comment", "danger");
       }
     });
@@ -3565,6 +3576,7 @@ __PROJECT_BAR_HTML__
           ta.focus();
           return;
         }
+        setPendingToast("Reply posted", "good");
         const resp = await fetch(`${API_BASE}/__comments/${encodeURIComponent(id)}/reply`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -3575,16 +3587,20 @@ __PROJECT_BAR_HTML__
           renderComments();
           queueToastAcrossReload("Reply posted", "good");
         } else {
+          clearPendingToast();
           showToast("Could not post reply", "danger");
         }
       } else if (act === "resolve") {
         const existing = COMMENTS.find((c) => c.id === id);
+        const msg = existing && existing.resolved ? "Comment reopened" : "Comment resolved";
+        setPendingToast(msg, "good");
         const resp = await fetch(`${API_BASE}/__comments/${encodeURIComponent(id)}/resolve`, { method: "POST" });
         if (resp.ok) {
           COMMENTS = await resp.json();
           renderComments();
-          queueToastAcrossReload(existing && existing.resolved ? "Comment reopened" : "Comment resolved", "good");
+          queueToastAcrossReload(msg, "good");
         } else {
+          clearPendingToast();
           showToast("Could not update comment", "danger");
         }
       } else if (act === "delete") {
@@ -3649,6 +3665,7 @@ __PROJECT_BAR_HTML__
     if (Number.isInteger(pendingOccurrence) && pendingOccurrence >= 0) {
       payload.occurrence = pendingOccurrence;
     }
+    setPendingToast("Comment posted", "good");
     const resp = await fetch(`${API_BASE}/__comments`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3663,6 +3680,7 @@ __PROJECT_BAR_HTML__
       renderComments();
       queueToastAcrossReload("Comment posted", "good");
     } else {
+      clearPendingToast();
       showToast("Could not post comment", "danger");
     }
   });
