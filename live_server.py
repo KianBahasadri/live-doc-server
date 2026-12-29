@@ -248,7 +248,7 @@ def build_print_css(prefs: dict, include_overrides: bool = True) -> str:
 # HTML tokenizer & diff engine (skipping <script>/<style>, preserving entities, bare < and &, and quoted > in tags)
 RAW_BLOCK_RE = re.compile(r"(<(?:script|style)\b[^>]*>.*?</(?:script|style)\s*>)", re.I | re.S)
 TAG_OR_TOKEN_RE = re.compile(
-    r"""<!--[\s\S]*?-->|<[!/A-Za-z][^>"']*(?:"[^"]*"|'[^']*')*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\w'’\-]+|\s+|[^\s\w<&]+"""
+    r"""<!--[\s\S]*?-->|<[!/A-Za-z][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\w'’\-]+|\s+|[^\s\w<&]+"""
 )
 
 

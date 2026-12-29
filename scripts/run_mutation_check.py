@@ -43,9 +43,16 @@ MUTANTS = [
     {
         "name": "break_html_entity_diff_tokenizer",
         "file": "live_server.py",
-        "target": '''    r"""<!--[\\s\\S]*?-->|<[!/A-Za-z][^>"']*(?:"[^"]*"|'[^']*')*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\\w'’\\-]+|\\s+|[^\\s\\w<&]+"""''',
+        "target": '''    r"""<!--[\\s\\S]*?-->|<[!/A-Za-z][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\\w'’\\-]+|\\s+|[^\\s\\w<&]+"""''',
         "replacement": '''    r"""<[^>]+>|[\\w'’\\-]+|\\s+|[^\\s\\w<]+"""''',
         "test": "test_api_and_security.TestLiveServerAPIAndSecurity.test_diff_html_entities_preserved",
+    },
+    {
+        "name": "break_multi_attr_tag_tokenizer",
+        "file": "live_server.py",
+        "target": '''    r"""<!--[\\s\\S]*?-->|<[!/A-Za-z][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\\w'’\\-]+|\\s+|[^\\s\\w<&]+"""''',
+        "replacement": '''    r"""<!--[\\s\\S]*?-->|<[!/A-Za-z][^>"']*(?:"[^"]*"|'[^']*')*>|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);|[&<]|[\\w'’\\-]+|\\s+|[^\\s\\w<&]+"""''',
+        "test": "test_api_and_security.TestLiveServerAPIAndSecurity.test_diff_multi_attribute_html_tags_never_split",
     },
     {
         "name": "allow_non_dict_json_body",

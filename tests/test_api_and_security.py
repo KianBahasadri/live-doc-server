@@ -141,6 +141,41 @@ class TestLiveServerAPIAndSecurity(unittest.TestCase):
         self.assertNotIn('<ins class="__diff_add"><a ', diff_html)
         self.assertEqual(visible_text_of_main(diff_html), visible_text_of_main(curr))
 
+    def test_diff_multi_attribute_html_tags_never_split(self):
+        mod = load_live_server_module()
+        tag_multi = '<section data-limit-label="Summary" data-limit-exclude="h2" data-word-min="200" data-word-max="300">'
+        tag_quotes = '<div class="box" data-expr="a > b" data-alt=\'c > d\' data-end="ok">'
+        tag_multiline = '<article\n  id="part-1"\n  data-role="body"\n  data-count="42">'
+        for tag in (tag_multi, tag_quotes, tag_multiline):
+            toks = mod.tokenize_html(f"{tag}<p>Body</p>")
+            self.assertEqual(toks[0], tag, f"Multi-attribute tag was split: {toks!r}")
+            self.assertTrue(mod.is_html_tag_token(toks[0]))
+
+        prev = (
+            '<html><body><main class="document">'
+            '<section data-limit-label="Summary" data-word-min="200" data-word-max="300">'
+            '<h2>Notes</h2><p>Initial draft text.</p></section>'
+            '<div class="box" data-expr="a > b" data-alt=\'x > y\'>Old</div>'
+            '</main></body></html>'
+        )
+        curr = (
+            '<html><body><main class="document">'
+            f'{tag_multi}'
+            '<h2>Summary</h2><p>Revised draft text.</p></section>'
+            f'{tag_quotes}New</div>'
+            '</main></body></html>'
+        )
+        diff_html, _ = mod.build_diff_html(prev, curr)
+        self.assertIn(tag_multi, diff_html)
+        self.assertIn(tag_quotes, diff_html)
+        # Never leak raw tag attributes into visible text or wrap attributes in <ins>/<del>
+        vis = visible_text_of_main(diff_html)
+        self.assertEqual(vis, visible_text_of_main(curr))
+        for leaked in ("data-limit-exclude", "data-word-min", "data-word-max", "data-expr", "data-alt"):
+            self.assertNotIn(leaked, vis)
+        self.assertNotIn('<ins class="__diff_add">data-', diff_html)
+        self.assertNotIn('<del class="__diff_del">data-', diff_html)
+
     def test_comments_crud_persistence_and_error_contract(self):
         with tempfile.TemporaryDirectory() as td:
             proj_dir = Path(td) / "draft"
