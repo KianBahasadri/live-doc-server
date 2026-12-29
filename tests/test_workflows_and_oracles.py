@@ -689,6 +689,62 @@ class TestWorkflowsAndOracles(unittest.TestCase):
             self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_id)
             self.assertEqual(self.cdp.exceptions, [])
 
+    def test_pages_mode_is_scoped_per_assignment(self):
+        alpha = self._make_project("pages-scope-alpha", "<h1>Alpha Doc</h1><p>Alpha assignment body.</p>")
+        beta = self._make_project("pages-scope-beta", "<h1>Beta Doc</h1><p>Beta assignment body.</p>")
+        cfg = alpha.parent / "projects_pages_scope.json"
+        cfg.write_text(
+            json.dumps([
+                {"id": "alpha", "title": "Alpha", "path": str(alpha)},
+                {"id": "beta", "title": "Beta", "path": str(beta)},
+            ]),
+            encoding="utf-8",
+        )
+        with running_server(cfg) as (url, _port, _proc, _stderr):
+            self.cdp.navigate(f"{url}/p/alpha/")
+            wait_ready(self.cdp)
+            self.assertFalse(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+
+            # Turn Pages On for Alpha only
+            turn_pages_on(self.cdp)
+            self.assertTrue(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+
+            # Switch to Beta -> Pages MUST remain Off on Beta
+            self.cdp.click_element('button.proj-tab[data-project="beta"]')
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json(
+                    "location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready) "
+                    "&& window.__ld.getDraftDoc()?.querySelector('h1')?.textContent.trim() === 'Beta Doc'"
+                ),
+                "switched to Beta",
+                timeout=6.0,
+            )
+            self.assertFalse(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+            self.assertEqual(self.cdp.eval_json("window.__ld.snapshot().sliceCount"), 0)
+
+            # Switch back to Alpha -> Alpha remembers Pages: On
+            self.cdp.click_element('button.proj-tab[data-project="alpha"]')
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json(
+                    "location.pathname === '/p/alpha/' && Boolean(window.__ld && window.__ld.ready) "
+                    "&& window.__ld.getDraftDoc()?.querySelector('h1')?.textContent.trim() === 'Alpha Doc'"
+                ),
+                "switched back to Alpha",
+                timeout=6.0,
+            )
+            self.assertTrue(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+            self.assertGreaterEqual(self.cdp.eval_json("window.__ld.snapshot().sliceCount"), 1)
+
+            # Reloading each assignment directly still honors its own Pages preference
+            self.cdp.navigate(f"{url}/p/beta/")
+            wait_ready(self.cdp)
+            self.assertFalse(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+
+            self.cdp.navigate(f"{url}/p/alpha/")
+            wait_ready(self.cdp)
+            self.assertTrue(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+            self.assertEqual(self.cdp.exceptions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

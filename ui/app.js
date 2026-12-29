@@ -8,6 +8,7 @@ import {
   DIRTY,
   computeResolvedTheme,
   exposeTestSurface,
+  getProjectPagesOn,
   loadGlobalPrefs,
   loadProjectSession,
   normalizePrintPrefsClient,
@@ -15,6 +16,7 @@ import {
   saveGlobalPrefs,
   saveProjectSession,
   scheduleRender,
+  setProjectPagesOn,
   setState,
   state,
 } from "./store.js";
@@ -794,6 +796,8 @@ async function switchProject(targetId, { tab = null, rev = null, pushHistory = t
       ? sess.commentFilter
       : "open";
   state.spreadMode = Boolean(sess.spreadMode);
+  state.pagesOn = getProjectPagesOn();
+  if (!state.pagesOn) setPageSettingsOpen(false);
 
   if (state.project && state.project.title) {
     document.title = `${state.project.title} - Live Preview`;
@@ -1286,8 +1290,8 @@ function initDialogDismiss() {
 function togglePagesMode() {
   const next = !state.pagesOn;
   if (!next) setPageSettingsOpen(false);
+  setProjectPagesOn(next);
   setState({ pagesOn: next }, DIRTY.CHROME | DIRTY.LAYOUT | DIRTY.COMMENTS);
-  saveGlobalPrefs();
 }
 
 function toggleHistorySidebar() {
@@ -1710,7 +1714,8 @@ async function boot() {
   const prefs = loadGlobalPrefs(state.printConfig);
   state.draftZoom = prefs.draftZoom;
   state.materialZoom = prefs.materialZoom;
-  state.pagesOn = prefs.pagesOn;
+  state.pagesOnByProject = prefs.pagesOnByProject;
+  state.pagesOn = getProjectPagesOn();
   state.themeMode = prefs.themeMode;
   state.resolvedTheme = computeResolvedTheme(state.themeMode);
   state.historyOpen = prefs.historyOpen;

@@ -96,6 +96,13 @@ MUTANTS = [
         "replacement": '  const shouldJump = false;',
         "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_clicking_history_commit_jumps_to_diff_in_flow_and_pages_modes",
     },
+    {
+        "name": "leak_pages_mode_across_projects",
+        "file": "ui/app.js",
+        "target": "  state.pagesOn = getProjectPagesOn();\n  if (!state.pagesOn) setPageSettingsOpen(false);",
+        "replacement": "  // mutated: leave previous project's pagesOn active",
+        "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_pages_mode_is_scoped_per_assignment",
+    },
 ]
 
 

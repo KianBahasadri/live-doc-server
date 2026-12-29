@@ -43,6 +43,7 @@ export const state = {
   revision: "latest",
   viewMode: "diff",
   pagesOn: false,
+  pagesOnByProject: {},
   draftZoom: 100,
   materialZoom: 100,
   themeMode: "device",
@@ -188,10 +189,17 @@ export function loadGlobalPrefs(printConfig) {
       themeMode = "device";
     }
   }
+  const rawPagesMap = obj.pagesOnByProject && typeof obj.pagesOnByProject === "object"
+    ? obj.pagesOnByProject
+    : {};
+  const pagesOnByProject = {};
+  for (const [k, v] of Object.entries(rawPagesMap)) {
+    if (typeof k === "string" && k) pagesOnByProject[k] = Boolean(v);
+  }
   return {
     draftZoom: clampZoom(obj.draftZoom ?? 100),
     materialZoom: clampZoom(obj.materialZoom ?? 100),
-    pagesOn: Boolean(obj.pagesOn),
+    pagesOnByProject,
     themeMode,
     historyOpen: obj.historyOpen !== false,
     commentsOpen: obj.commentsOpen !== false,
@@ -199,11 +207,25 @@ export function loadGlobalPrefs(printConfig) {
   };
 }
 
+export function getProjectPagesOn(projectId = null) {
+  const pid = projectId || (state.project && state.project.id) || "default";
+  return Boolean(state.pagesOnByProject && state.pagesOnByProject[pid]);
+}
+
+export function setProjectPagesOn(next, projectId = null) {
+  const pid = projectId || (state.project && state.project.id) || "default";
+  if (!state.pagesOnByProject || typeof state.pagesOnByProject !== "object") {
+    state.pagesOnByProject = {};
+  }
+  state.pagesOnByProject[pid] = Boolean(next);
+  saveGlobalPrefs();
+}
+
 export function saveGlobalPrefs() {
   const payload = {
     draftZoom: state.draftZoom,
     materialZoom: state.materialZoom,
-    pagesOn: state.pagesOn,
+    pagesOnByProject: state.pagesOnByProject || {},
     themeMode: state.themeMode,
     historyOpen: state.historyOpen,
     commentsOpen: state.commentsOpen,
