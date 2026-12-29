@@ -131,12 +131,13 @@
   .pdf-page {
     position: relative;
     background: #ffffff;
-    border: 1px solid var(--line);
+    border: 0;
+    box-shadow: 0 0 0 1px var(--line);
     border-radius: 2px;
     flex-shrink: 0;
     overflow: hidden;
   }
-  body.dark .pdf-page { background: #14191e; border-color: var(--line); }
+  body.dark .pdf-page { background: #14191e; box-shadow: 0 0 0 1px var(--line); }
   .pdf-page canvas { display: block; width: 100%; height: 100%; }
   .pdf-page .textLayer { position: absolute; inset: 0; line-height: 1; opacity: 1; }
   .pdf-page .textLayer ::selection { background: var(--sel-bg); color: transparent; }
@@ -596,12 +597,16 @@
       if (gen !== renderGen) return;
       const viewport = page.getViewport({ scale });
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const vpW = Math.ceil(viewport.width);
+      const vpH = Math.ceil(viewport.height);
+      entry.el.style.width = vpW + "px";
+      entry.el.style.height = vpH + "px";
       const cw = Math.floor(viewport.width * dpr);
       const ch = Math.floor(viewport.height * dpr);
       entry.canvas.width = cw;
       entry.canvas.height = ch;
-      entry.canvas.style.width = viewport.width + "px";
-      entry.canvas.style.height = viewport.height + "px";
+      entry.canvas.style.width = vpW + "px";
+      entry.canvas.style.height = vpH + "px";
       const ctx = entry.canvas.getContext("2d", { alpha: false, willReadFrequently: wantSmartDark });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -798,8 +803,8 @@
     const gen = renderGen;
     for (const entry of pages) {
       if (entry.renderTask) { try { entry.renderTask.cancel(); } catch {} entry.renderTask = null; }
-      entry.el.style.width = Math.floor(entry.baseW * scale) + "px";
-      entry.el.style.height = Math.floor(entry.baseH * scale) + "px";
+      entry.el.style.width = Math.ceil(entry.baseW * scale) + "px";
+      entry.el.style.height = Math.ceil(entry.baseH * scale) + "px";
       entry.el.style.setProperty("--scale-factor", String(scale));
       entry.canvasGen = -1; entry.textGen = -1; entry.textLayer.innerHTML = ""; entry.annotLayer.innerHTML = "";
     }
@@ -852,8 +857,8 @@
         const vp = p.getViewport({ scale: 1 });
         const el = document.createElement("div");
         el.className = "pdf-page"; el.dataset.page = String(i);
-        el.style.width = Math.floor(vp.width * scale) + "px";
-        el.style.height = Math.floor(vp.height * scale) + "px";
+        el.style.width = Math.ceil(vp.width * scale) + "px";
+        el.style.height = Math.ceil(vp.height * scale) + "px";
         el.style.setProperty("--scale-factor", String(scale));
         const canvas = document.createElement("canvas");
         const textLayer = document.createElement("div"); textLayer.className = "textLayer";

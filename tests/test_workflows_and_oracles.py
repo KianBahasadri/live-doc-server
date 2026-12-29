@@ -769,7 +769,7 @@ class TestWorkflowsAndOracles(unittest.TestCase):
             res = self.cdp.eval_json("""(() => {
                 const { applySmartDarkToCanvas, isPhotographicRegion } = window.__pdfSmartDark;
 
-                // 1) Light slide (#ece9e5 bg, black ink, and a masked gold photo block on the right)
+                // 1) Light slide (#ece9e5 bg, black ink, blue link accent, and a masked photo block with gold + mid-gray pixels)
                 const c1 = document.createElement('canvas');
                 c1.width = 200; c1.height = 100;
                 const ctx1 = c1.getContext('2d', { willReadFrequently: true });
@@ -777,8 +777,12 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 ctx1.fillRect(0, 0, 200, 100);
                 ctx1.fillStyle = '#111111';
                 ctx1.fillRect(10, 10, 40, 20);
+                ctx1.fillStyle = '#1d4ed8';
+                ctx1.fillRect(10, 45, 40, 20);
                 ctx1.fillStyle = '#d49b38';
                 ctx1.fillRect(130, 0, 70, 100);
+                ctx1.fillStyle = '#808080';
+                ctx1.fillRect(150, 10, 20, 20);
                 const mask1 = new Uint8Array(200 * 100);
                 for (let y = 0; y < 100; y++) {
                     for (let x = 130; x < 200; x++) mask1[y * 200 + x] = 255;
@@ -788,7 +792,9 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 const mode1 = applySmartDarkToCanvas(c1, ctx1, mask1);
                 const bg1 = Array.from(ctx1.getImageData(80, 50, 1, 1).data.slice(0, 3));
                 const ink1 = Array.from(ctx1.getImageData(20, 20, 1, 1).data.slice(0, 3));
+                const link1 = Array.from(ctx1.getImageData(20, 55, 1, 1).data.slice(0, 3));
                 const ph1 = Array.from(ctx1.getImageData(160, 50, 1, 1).data.slice(0, 3));
+                const phGray1 = Array.from(ctx1.getImageData(160, 20, 1, 1).data.slice(0, 3));
 
                 // 2) Already-dark slide (#101215 bg, white text) MUST stay dark (never invert to white!)
                 const c2 = document.createElement('canvas');
@@ -813,19 +819,42 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 ctx3.fillRect(10, 10, 100, 10);
                 const scanIsPhoto = isPhotographicRegion(ctx3.getImageData(0, 0, 200, 100).data, 200, 100, scanMask, 0, 0, 200, 1.0);
 
-                return { isPhoto, mode1, bg1, ink1, ph1, mode2, bg2, ink2, scanIsPhoto };
+                // 4) .pdf-page container MUST have 0px CSS borders so box-sizing never clips bottom/right PDF text
+                const probePage = document.createElement('div');
+                probePage.className = 'pdf-page';
+                probePage.style.width = '400px';
+                probePage.style.height = '300px';
+                const probeCanvas = document.createElement('canvas');
+                probeCanvas.style.width = '400px';
+                probeCanvas.style.height = '300px';
+                probePage.appendChild(probeCanvas);
+                document.body.appendChild(probePage);
+                const cs = getComputedStyle(probePage);
+                const borderSum =
+                    parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth) +
+                    parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+                const canvasClipped =
+                    probeCanvas.getBoundingClientRect().bottom > probePage.getBoundingClientRect().bottom + 0.1 ||
+                    probeCanvas.getBoundingClientRect().right > probePage.getBoundingClientRect().right + 0.1;
+                probePage.remove();
+
+                return { isPhoto, mode1, bg1, ink1, link1, ph1, phGray1, mode2, bg2, ink2, scanIsPhoto, borderSum, canvasClipped };
             })()""")
 
             self.assertTrue(res["isPhoto"])
             self.assertEqual(res["mode1"], "smart-dark")
             self.assertLess(max(res["bg1"]), 60, f"Light slide bg should become dark slate, got {res['bg1']}")
             self.assertGreater(min(res["ink1"]), 190, f"Dark ink should become crisp light ink, got {res['ink1']}")
+            self.assertGreater(res["link1"][2], res["link1"][0] + 40, f"Blue accent should preserve blue hue, got {res['link1']}")
             self.assertEqual(res["ph1"], [212, 155, 56], "Masked photo must stay bit-for-bit uninverted")
+            self.assertEqual(res["phGray1"], [128, 128, 128], "Mid-gray pixels inside photo mask must stay uninverted")
 
             self.assertEqual(res["mode2"], "already-dark")
             self.assertEqual(res["bg2"], [16, 18, 21], "Already-dark slide must NOT invert to white")
             self.assertEqual(res["ink2"], [245, 245, 245])
             self.assertFalse(res["scanIsPhoto"], "Full-page monochrome scan should still dark-theme")
+            self.assertEqual(res["borderSum"], 0.0, ".pdf-page must use box-shadow rather than CSS border to avoid clipping PDF canvas edges")
+            self.assertFalse(res["canvasClipped"], "PDF canvas bottom/right edge must never clip inside .pdf-page")
 
             # Toolbar toggle switches between smart-dark and original while preserving site dark chrome
             self.cdp.click_element("#theme_flip_btn")
@@ -833,6 +862,18 @@ class TestWorkflowsAndOracles(unittest.TestCase):
             self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.theme"), "dark")
             self.cdp.click_element("#theme_flip_btn")
             self.assertEqual(self.cdp.eval_json("document.documentElement.dataset.pdfTheme"), "smart-dark")
+
+            # Parent theme postMessage dynamically switches PDF viewer between light/original and dark/smart-dark
+            self.cdp.eval_json("(() => { window.postMessage({ type: 'live-doc-theme', resolved: 'light' }, location.origin); return true; })()")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.documentElement.dataset.theme === 'light' && document.documentElement.dataset.pdfTheme === 'original'"),
+                "postMessage light -> original PDF theme",
+            )
+            self.cdp.eval_json("(() => { window.postMessage({ type: 'live-doc-theme', resolved: 'dark' }, location.origin); return true; })()")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.documentElement.dataset.theme === 'dark' && document.documentElement.dataset.pdfTheme === 'smart-dark'"),
+                "postMessage dark -> smart-dark PDF theme",
+            )
 
 
 if __name__ == "__main__":

@@ -110,6 +110,13 @@ MUTANTS = [
         "replacement": "    // mutated: blindly invert already-dark slides too",
         "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_pdf_smart_dark_preserves_dark_slides_and_photos",
     },
+    {
+        "name": "clip_pdf_page_border",
+        "file": "ui/pdf-viewer.html",
+        "target": "    border: 0;\n    box-shadow: 0 0 0 1px var(--line);",
+        "replacement": "    border: 2px solid var(--line);",
+        "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_pdf_smart_dark_preserves_dark_slides_and_photos",
+    },
 ]
 
 
