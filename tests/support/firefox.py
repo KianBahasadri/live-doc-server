@@ -49,10 +49,10 @@ class FirefoxBiDiClient:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        deadline = time.monotonic() + 12.0
+        deadline = time.monotonic() + 20.0
         while time.monotonic() < deadline:
             try:
-                self.sock = socket.create_connection(("127.0.0.1", self.debug_port), timeout=5)
+                self.sock = socket.create_connection(("127.0.0.1", self.debug_port), timeout=20)
                 break
             except OSError:
                 time.sleep(0.1)
