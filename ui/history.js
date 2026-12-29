@@ -154,14 +154,20 @@ export function initHistoryUi() {
     });
   }
 
-  // Handle browser Back/Forward navigation across revisions
+  // Handle browser Back/Forward navigation within the current project
   window.addEventListener("popstate", () => {
+    const m = window.location.pathname.match(/^(\/p\/[^/]+)(?:\/|$)/);
+    const urlBase = m ? m[1] : "";
+    if (urlBase !== state.apiBase) {
+      // Cross-project popstate is handled by app.js switchProject()
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const revParam = (params.get("rev") || "").trim();
     const tabParam = (params.get("tab") || "").trim();
     const nextRev = revParam || "latest";
     const nextMode = revParam === "clean" ? "clean" : "diff";
-    const nextTab = tabParam && state.materials.some((m) => m.id === tabParam) ? tabParam : "work";
+    const nextTab = tabParam && state.materials.some((mat) => mat.id === tabParam) ? tabParam : "work";
     setState(
       {
         activeTab: nextTab,

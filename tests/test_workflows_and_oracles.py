@@ -585,19 +585,41 @@ class TestWorkflowsAndOracles(unittest.TestCase):
             self.cdp.press_key("Escape", code="Escape", windows_vk=27)
             self.cdp.eval_json("(document.getElementById('__new_comment_box').hidden = true, document.activeElement?.blur(), true)")
 
-            # 6. Flip between Assignments (projects): Alt+Shift+ArrowRight -> /p/beta/, Alt+Shift+1 -> /p/alpha/
+            # 6. Flip between Assignments (projects) smoothly WITHOUT full page reload!
+            inst_id = self.cdp.eval_json("window.__ldInstanceId")
             self.cdp.press_key("ArrowRight", code="ArrowRight", modifiers=9, windows_vk=39)
             self.cdp.wait_until(
-                lambda: self.cdp.eval_json("location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready)"),
-                "Alt+Shift+ArrowRight switches to Beta assignment",
+                lambda: self.cdp.eval_json(
+                    "location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready) "
+                    "&& window.__ld.getDraftDoc()?.querySelector('h1')?.textContent.trim() === 'Beta Title'"
+                ),
+                "Alt+Shift+ArrowRight smoothly switches to Beta assignment",
                 timeout=6.0,
             )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_id, "Assignment switch unexpectedly reloaded the shell!")
+
             self.cdp.press_key("!", code="Digit1", modifiers=9, windows_vk=49)
             self.cdp.wait_until(
-                lambda: self.cdp.eval_json("location.pathname === '/p/alpha/' && Boolean(window.__ld && window.__ld.ready)"),
-                "Alt+Shift+1 switches back to Alpha assignment",
+                lambda: self.cdp.eval_json(
+                    "location.pathname === '/p/alpha/' && Boolean(window.__ld && window.__ld.ready) "
+                    "&& window.__ld.getDraftDoc()?.querySelector('h1')?.textContent.trim() === 'Alpha Title'"
+                ),
+                "Alt+Shift+1 smoothly switches back to Alpha assignment",
                 timeout=6.0,
             )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_id, "Assignment switch back unexpectedly reloaded the shell!")
+
+            # Browser Back also returns to Beta smoothly without reloading the shell
+            self.cdp.eval_json("(history.back(), true)")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json(
+                    "location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready) "
+                    "&& window.__ld.getDraftDoc()?.querySelector('h1')?.textContent.trim() === 'Beta Title'"
+                ),
+                "history.back() smoothly returns to Beta assignment",
+                timeout=6.0,
+            )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_id)
             self.assertEqual(self.cdp.exceptions, [])
 
 

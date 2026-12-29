@@ -44,6 +44,7 @@ import {
 } from "./comments.js";
 import { initHistoryUi, renderHistory, selectRevision, stepDiffHunk } from "./history.js";
 import {
+  clearMaterialFrames,
   getActiveMaterialKind,
   initMaterialsUi,
   registerMaterialHooks,
@@ -64,6 +65,7 @@ let spotlightActiveIdx = 0;
 let spotlightMode = "commands";
 let paperCombo = null;
 let fontCombo = null;
+let projectSwitchSeq = 0;
 
 function detectApiBase() {
   const m = window.location.pathname.match(/^(\/p\/[^/]+)(?:\/|$)/);
@@ -581,6 +583,12 @@ function showProjectPreview(proj, triggerBtn) {
   workA.className = "preview-tab is-work";
   workA.href = proj.url;
   workA.textContent = "My Work";
+  workA.addEventListener("click", (e) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    hideProjectPreview();
+    switchProject(proj.id, { tab: "work" });
+  });
   list.appendChild(workA);
 
   (proj.materials || []).forEach((m) => {
@@ -588,6 +596,12 @@ function showProjectPreview(proj, triggerBtn) {
     a.className = "preview-tab";
     a.href = `${proj.url}?tab=${encodeURIComponent(m.id)}`;
     a.textContent = m.title;
+    a.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      hideProjectPreview();
+      switchProject(proj.id, { tab: m.id });
+    });
     list.appendChild(a);
   });
 
@@ -636,7 +650,10 @@ function renderProjectBar() {
     btn.textContent = proj.title;
 
     btn.addEventListener("click", () => {
-      if (!isCurrent) window.location.href = proj.url;
+      if (!isCurrent) {
+        hideProjectPreview();
+        switchProject(proj.id);
+      }
     });
     if (!isCurrent) {
       btn.addEventListener("pointerenter", () => showProjectPreview(proj, btn));
@@ -673,8 +690,9 @@ function stepProject(delta) {
   const curIdx = Math.max(0, state.projects.findIndex((p) => p.id === curId));
   const nextIdx = (curIdx + delta + state.projects.length) % state.projects.length;
   const target = state.projects[nextIdx];
-  if (target && target.url && target.id !== curId) {
-    window.location.href = target.url;
+  if (target && target.id && target.id !== curId) {
+    hideProjectPreview();
+    switchProject(target.id);
     return true;
   }
   return false;
@@ -685,11 +703,121 @@ function selectProjectByIndex(zeroIdx) {
   if (zeroIdx < 0 || zeroIdx >= state.projects.length) return false;
   const target = state.projects[zeroIdx];
   const curId = state.project ? state.project.id : "";
-  if (target && target.url && target.id !== curId) {
-    window.location.href = target.url;
+  if (target && target.id && target.id !== curId) {
+    hideProjectPreview();
+    switchProject(target.id);
     return true;
   }
   return false;
+}
+
+/**
+ * Smooth zero-reload SPA assignment switch (no white page flash).
+ * Fetches target /p/<pid>/__api/state first, swaps state, resets material iframes,
+ * reconnects SSE, updates URL via pushState, and renders in place.
+ */
+async function switchProject(targetId, { tab = null, rev = null, pushHistory = true } = {}) {
+  if (!state.multiProject || !targetId) return;
+  const targetProj = (state.projects || []).find((p) => p.id === targetId);
+  if (!targetProj) return;
+
+  const targetApiBase = `/p/${encodeURIComponent(targetProj.id)}`;
+  const reqSeq = ++projectSwitchSeq;
+
+  let data;
+  try {
+    const res = await fetch(`${targetApiBase}/__api/state`, { cache: "no-store" });
+    if (!res.ok) {
+      window.location.href = targetProj.url;
+      return;
+    }
+    data = await res.json();
+  } catch {
+    window.location.href = targetProj.url;
+    return;
+  }
+  if (reqSeq !== projectSwitchSeq) return;
+
+  clearMaterialFrames();
+
+  state.apiBase = targetApiBase;
+  state.multiProject = Boolean(data.multiProject);
+  state.gitEnabled = Boolean(data.gitEnabled);
+  state.projects = Array.isArray(data.projects) ? data.projects : state.projects;
+  state.project = data.project || { id: targetProj.id, title: targetProj.title, apiBase: targetApiBase, pageUrl: targetProj.url };
+  state.author = data.author || state.author;
+  state.history = Array.isArray(data.history) ? data.history : [];
+  state.comments = Array.isArray(data.comments) ? data.comments : [];
+  state.materials = Array.isArray(data.materials) ? data.materials : [];
+  state.activeCommentId = null;
+  state.activeDiffIdx = 0;
+  state.loadedDocKey = "";
+  state.loadedSnapshotId = "";
+  state.slices = [];
+  state.sheetTops = [];
+
+  const v = data.versions || {};
+  state.seenVersions = {
+    boot: v.boot || state.seenVersions.boot,
+    shell: v.shell || state.seenVersions.shell,
+    projects: v.projects || state.seenVersions.projects,
+    doc: Number(v.doc) || 1,
+    comments: Number(v.comments) || 1,
+    materials: Number(v.materials) || 1,
+  };
+  state.appliedVersions = {
+    doc: state.seenVersions.doc,
+    comments: state.seenVersions.comments,
+    materials: state.seenVersions.materials,
+  };
+
+  const sess = loadProjectSession();
+  const desiredTab = tab !== null ? tab : (sess.activeTab || "work");
+  state.activeTab =
+    desiredTab === "work" || state.materials.some((m) => m.id === desiredTab) ? desiredTab : "work";
+
+  if (rev === "clean") {
+    state.revision = "clean";
+    state.viewMode = "clean";
+  } else if (rev) {
+    state.revision = rev;
+    state.viewMode = "diff";
+  } else {
+    state.revision = "latest";
+    state.viewMode = "diff";
+  }
+
+  state.commentFilter =
+    sess.commentFilter === "open" || sess.commentFilter === "resolved" || sess.commentFilter === "all"
+      ? sess.commentFilter
+      : "open";
+  state.spreadMode = Boolean(sess.spreadMode);
+
+  if (state.project && state.project.title) {
+    document.title = `${state.project.title} - Live Preview`;
+  }
+
+  if (pushHistory) {
+    const nextUrl = new URL(targetProj.url, window.location.origin);
+    if (state.viewMode === "clean") nextUrl.searchParams.set("rev", "clean");
+    else if (state.revision && state.revision !== "latest") nextUrl.searchParams.set("rev", state.revision);
+    if (state.activeTab !== "work") nextUrl.searchParams.set("tab", state.activeTab);
+    history.pushState({ projectId: targetProj.id }, "", nextUrl.toString());
+  }
+
+  saveProjectSession();
+  connectEvents();
+
+  const scrollEl = document.getElementById("__doc_scroll");
+  if (scrollEl) scrollEl.scrollTop = 0;
+
+  // Hide stale comment composer / selection popover across projects
+  const selBtn = document.getElementById("__selection_comment_btn");
+  if (selBtn) selBtn.style.display = "none";
+  const newBox = document.getElementById("__new_comment_box");
+  if (newBox) newBox.hidden = true;
+
+  scheduleRender(DIRTY.THEME | DIRTY.CHROME | DIRTY.DOC | DIRTY.COMMENTS | DIRTY.MATERIALS);
 }
 
 function initProjectPreviewBar() {
@@ -793,7 +921,7 @@ function buildSpotlightDestinations() {
       shortcut: keyNum ? ["Alt", "Shift", keyNum] : undefined,
       keywords: `project assignment ${p.title} ${p.id}`,
       run: () => {
-        if (!isCurrent) window.location.href = p.url;
+        if (!isCurrent) switchProject(p.id);
       },
     });
   });
@@ -1416,6 +1544,20 @@ function initShellButtons() {
 
   const gitBtn = document.getElementById("__export_git_btn");
   if (gitBtn) gitBtn.addEventListener("click", triggerGitExport);
+
+  window.addEventListener("popstate", () => {
+    const nextBase = detectApiBase();
+    if (state.multiProject && nextBase && nextBase !== state.apiBase) {
+      const m = nextBase.match(/^\/p\/([^/]+)$/);
+      if (m) {
+        const pid = decodeURIComponent(m[1]);
+        const params = new URLSearchParams(window.location.search);
+        const tabParam = params.get("tab");
+        const revParam = params.get("rev");
+        switchProject(pid, { tab: tabParam || "work", rev: revParam || null, pushHistory: false });
+      }
+    }
+  });
 
   window.addEventListener("keydown", handleGlobalKeydown, true);
   window.addEventListener("message", (ev) => {

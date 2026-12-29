@@ -936,10 +936,15 @@ class ProjectContext:
 
         doc_html = _inject_theme_attr(raw_html, theme_param)
         css = build_print_css(prefs, include_overrides=False)
+        dark_first_paint = (
+            '\nhtml[data-theme="dark"], html[data-theme="dark"] > body { color-scheme: dark; background: transparent; color: #dbe3e6; }'
+            if theme_param == "dark"
+            else ""
+        )
         injected = (
             f'\n<meta name="ld-snapshot-id" content="{html.escape(snap_id, quote=True)}">'
             '\n<link rel="stylesheet" href="/__ui/document.css">'
-            f'\n<style id="__ld_page_rule">\n{css}\n</style>'
+            f'\n<style id="__ld_page_rule">\n{css}{dark_first_paint}\n</style>'
         )
         return _inject_into_head(doc_html, injected), snap_id
 

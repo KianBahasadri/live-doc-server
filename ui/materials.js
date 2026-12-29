@@ -16,6 +16,13 @@ export function registerMaterialHooks(nextHooks) {
   Object.assign(hooks, nextHooks || {});
 }
 
+export function clearMaterialFrames() {
+  leftFrames.forEach((f) => f.remove());
+  leftFrames.clear();
+  rightFrames.forEach((f) => f.remove());
+  rightFrames.clear();
+}
+
 export function getAllFileTabIds() {
   return ["work", ...(state.materials || []).map((m) => m.id)];
 }

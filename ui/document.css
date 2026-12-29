@@ -264,6 +264,12 @@ html[data-ld-line] .ld-sheet-clone blockquote {
 }
 
 /* Dark mode presentation for user documents (high-specificity without !important) */
+html.ld-preview[data-theme="dark"] > body {
+  background: transparent;
+  color: var(--ld-ink);
+}
+html.ld-preview[data-theme="dark"] main.document,
+html.ld-preview[data-theme="dark"] main,
 html.ld-preview[data-theme="dark"] #__ld_source,
 html.ld-preview[data-theme="dark"] #__ld_source > main.document,
 html.ld-preview[data-theme="dark"] .ld-sheet {

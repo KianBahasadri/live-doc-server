@@ -330,7 +330,16 @@ export function loadDraft() {
   };
 
   frame.onload = onLoad;
-  frame.src = url;
+  // Use location.replace() so draft reloads and SPA project switches never pollute browser Back history.
+  try {
+    if (frame.contentWindow && frame.contentWindow.location) {
+      frame.contentWindow.location.replace(url);
+    } else {
+      frame.src = url;
+    }
+  } catch {
+    frame.src = url;
+  }
 }
 
 function isBreakAfterAvoid(cs) {

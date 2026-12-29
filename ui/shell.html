@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Live Document Preview</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>
+    (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem("live_doc_prefs_v2") || "null");
+        const mode = raw && (raw.themeMode === "light" || raw.themeMode === "dark" || raw.themeMode === "device")
+          ? raw.themeMode : "device";
+        const dark = mode === "dark" || (mode === "device" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.themeMode = mode;
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch {}
+    })();
+  </script>
   <link rel="stylesheet" href="/__ui/shell.css">
 </head>
 <body>
