@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from support.cdp import CDPClient
+from support.doc import turn_pages_on, wait_ready, wait_render_after
 from support.server import find_chrome, running_server
 from support.visual import compare_with_baseline, disable_animations
 
@@ -84,7 +85,7 @@ class TestVisualBaselines(unittest.TestCase):
             cur = self.cdp.eval_json("document.documentElement.dataset.themeMode")
             if cur == mode:
                 break
-            self.cdp.eval_json("(document.getElementById('__mat_dark_btn').click(), true)")
+            wait_render_after(self.cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
         self.cdp.wait_layout_stable()
 
     def _reset_session(self, width: int = 1440, height: int = 900):
@@ -113,8 +114,9 @@ class TestVisualBaselines(unittest.TestCase):
         proj = self._make_project("draft-light", self._sample_body())
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("light")
+            disable_animations(self.cdp)
             compare_with_baseline(self, "draft-light", self.cdp.screenshot_bytes())
 
     def test_visual_draft_dark(self):
@@ -122,8 +124,9 @@ class TestVisualBaselines(unittest.TestCase):
         proj = self._make_project("draft-dark", self._sample_body())
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("dark")
+            disable_animations(self.cdp)
             compare_with_baseline(self, "draft-dark", self.cdp.screenshot_bytes())
 
     def test_visual_pages_letter_light(self):
@@ -131,14 +134,10 @@ class TestVisualBaselines(unittest.TestCase):
         proj = self._make_project("pages-letter-light", self._sample_body(over_limit=False))
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("light")
-            self.cdp.eval_json("(document.getElementById('__page_breaks_btn').click(), true)")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages active",
-            )
-            self.cdp.wait_layout_stable()
+            turn_pages_on(self.cdp)
+            disable_animations(self.cdp)
             compare_with_baseline(self, "pages-letter-light", self.cdp.screenshot_bytes())
 
     def test_visual_pages_a4_dark(self):
@@ -146,13 +145,9 @@ class TestVisualBaselines(unittest.TestCase):
         proj = self._make_project("pages-a4-dark", self._sample_body(over_limit=True))
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("dark")
-            self.cdp.eval_json("(document.getElementById('__page_breaks_btn').click(), true)")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages active",
-            )
+            turn_pages_on(self.cdp)
             self.cdp.eval_json("""(() => {
                 document.getElementById('__page_settings_btn').click();
                 const inp = document.getElementById('__ps_paper_input');
@@ -163,14 +158,17 @@ class TestVisualBaselines(unittest.TestCase):
                 lambda: self.cdp.eval_json("document.querySelectorAll('#__ps_paper_list [role=\"option\"]').length > 0"),
                 "paper menu open",
             )
-            self.cdp.eval_json("""(() => {
-                const opt = Array.from(document.querySelectorAll('#__ps_paper_list [role="option"]'))
-                    .find(o => o.textContent.toLowerCase().includes('a4'));
-                opt.click();
-                document.getElementById('__page_settings_btn').click();
-                return true;
-            })()""")
-            self.cdp.wait_layout_stable()
+            wait_render_after(
+                self.cdp,
+                """(() => {
+                    const opt = Array.from(document.querySelectorAll('#__ps_paper_list [role="option"]'))
+                        .find(o => o.dataset.value === 'a4');
+                    opt.click();
+                    document.getElementById('__page_settings_btn').click();
+                    return true;
+                })()""",
+            )
+            disable_animations(self.cdp)
             compare_with_baseline(self, "pages-a4-dark", self.cdp.screenshot_bytes())
 
     def test_visual_pages_zoom_130(self):
@@ -178,19 +176,14 @@ class TestVisualBaselines(unittest.TestCase):
         proj = self._make_project("pages-zoom-130", self._sample_body(over_limit=False))
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("light")
-            self.cdp.eval_json("(document.getElementById('__page_breaks_btn').click(), true)")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages active",
+            turn_pages_on(self.cdp)
+            wait_render_after(
+                self.cdp,
+                "(() => { const inc = document.querySelector('#__zoom_controls button[data-zoom=\"in\"]'); inc.click(); inc.click(); inc.click(); return true; })()",
             )
-            self.cdp.eval_json("""(() => {
-                const inc = document.querySelector('#__zoom_controls button[data-zoom="in"]');
-                inc.click(); inc.click(); inc.click();
-                return true;
-            })()""")
-            self.cdp.wait_layout_stable()
+            disable_animations(self.cdp)
             compare_with_baseline(self, "pages-zoom-130", self.cdp.screenshot_bytes())
 
     def test_visual_diff_view_light(self):
@@ -203,9 +196,9 @@ class TestVisualBaselines(unittest.TestCase):
             (proj / "index.html").write_text(SHELL.format(body=v2), encoding="utf-8")
             time.sleep(0.35)
             self.cdp.navigate(f"{url}/")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("light")
-            self.cdp.wait_layout_stable()
+            disable_animations(self.cdp)
             compare_with_baseline(self, "diff-view-light", self.cdp.screenshot_bytes())
 
     def test_visual_material_spread_dark(self):
@@ -226,16 +219,16 @@ class TestVisualBaselines(unittest.TestCase):
         )
         with running_server(proj) as (url, *_):
             self.cdp.navigate(f"{url}/?rev=clean")
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("dark")
-            self.cdp.eval_json("(document.querySelector('#__top_tablist button[data-tab=\"m0\"]').click(), true)")
+            wait_render_after(self.cdp, "(document.querySelector('#__top_tablist button[data-tab=\"m0\"]').click(), true)")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json(
                     "!!document.querySelector('#__material_viewer iframe.__mat_frame.active')?.contentDocument?.readyState"
                 ),
                 "material iframe ready",
             )
-            self.cdp.eval_json("(document.getElementById('__mat_twocol_btn').click(), true)")
+            wait_render_after(self.cdp, "(document.getElementById('__mat_twocol_btn').click(), true)")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("""(() => {
                     const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right.active');
@@ -244,6 +237,7 @@ class TestVisualBaselines(unittest.TestCase):
                 "spread right iframe synced",
             )
             self.cdp.wait_layout_stable()
+            disable_animations(self.cdp)
             compare_with_baseline(self, "material-spread-dark", self.cdp.screenshot_bytes())
 
     def test_visual_mobile_360_drawer(self):
@@ -254,8 +248,9 @@ class TestVisualBaselines(unittest.TestCase):
                 f"{url}/?rev=clean",
                 ready_js="window.innerWidth === 360 && document.getElementById('__mobile_menu_btn') !== null",
             )
-            disable_animations(self.cdp)
+            wait_ready(self.cdp)
             self._set_theme("light")
+            disable_animations(self.cdp)
             self.cdp.eval_json("(document.getElementById('__mobile_menu_btn').click(), true)")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("document.getElementById('__mobile_history_drawer').open"),

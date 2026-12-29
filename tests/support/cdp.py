@@ -227,14 +227,24 @@ class CDPClient:
             })()""",
             await_promise=True,
         )
+        # If running inside the Live Doc shell, wait until store + draft iframe settle too.
+        has_shell = self.eval_json("Boolean(document.getElementById('__shell_root'))")
+        if has_shell:
+            self.wait_until(
+                lambda: self.eval_json("Boolean(window.__ld && window.__ld.ready)"),
+                "window.__ld.ready",
+                timeout=6.0,
+                interval=0.03,
+            )
+            self.eval_json(
+                """(async () => {
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    return true;
+                })()""",
+                await_promise=True,
+            )
 
     def wait_pane_relayout_idle(self, timeout: float = 3.0):
-        self.wait_until(
-            lambda: self.eval_json("!window.__liveDocPaneRelayoutPending"),
-            "pane relayout idle",
-            timeout=timeout,
-            interval=0.03,
-        )
         self.wait_layout_stable()
 
     def navigate(self, url: str, wait_s: float | None = None, ready_js: str | None = None, timeout: float = 5.0):

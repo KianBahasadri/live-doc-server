@@ -1,0 +1,384 @@
+/* Minimal stylesheet injected exclusively inside iframe#__draft_frame.
+   Owns preview sheets, geometry-neutral Custom Highlights, diff markers, and theme tokens. */
+
+:root,
+html[data-theme="light"] {
+  color-scheme: light;
+  --ld-canvas: transparent;
+  --ld-paper: #ffffff;
+  --ld-ink: #172027;
+  --ld-ink-strong: #0a0d0f;
+  --ld-muted: #536168;
+  --ld-line: #c8d1d0;
+  --ld-line-strong: #9dacab;
+  --ld-focus: #005fcc;
+  --ld-accent: #006f7c;
+  --ld-good-soft: rgba(29, 104, 70, 0.14);
+  --ld-danger: #9a332f;
+  --ld-danger-soft: rgba(154, 51, 47, 0.14);
+  --ld-mark-bg: rgba(128, 86, 0, 0.16);
+  --ld-mark-line: #805600;
+  --ld-mark-agent-bg: rgba(99, 85, 155, 0.16);
+  --ld-mark-agent-line: #63559b;
+  --ld-mark-user-bg: rgba(0, 111, 124, 0.14);
+  --ld-mark-user-line: #006f7c;
+  --ld-mark-active-bg: rgba(128, 86, 0, 0.30);
+  --ld-mark-active-line: #805600;
+  --ld-mark-resolved-bg: transparent;
+  --ld-mark-resolved-line: #9dacab;
+  --ld-ui-font: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ld-mono-font: "IBM Plex Mono", Consolas, monospace;
+  --ld-scale: 1;
+  --ld-page-w: 816px;
+  --ld-page-h: 1056px;
+  --ld-page-margin: 96px;
+  --ld-content-w: 624px;
+  --ld-canvas-pad: 16px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ld-canvas: transparent;
+  --ld-paper: #11171b;
+  --ld-ink: #dbe3e6;
+  --ld-ink-strong: #f3f6f5;
+  --ld-muted: #849094;
+  --ld-line: #263137;
+  --ld-line-strong: #3a4a51;
+  --ld-focus: #9cc8ff;
+  --ld-accent: #62c8d8;
+  --ld-good-soft: rgba(121, 201, 158, 0.16);
+  --ld-danger: #df7e78;
+  --ld-danger-soft: rgba(223, 126, 120, 0.16);
+  --ld-mark-bg: rgba(214, 173, 99, 0.18);
+  --ld-mark-line: #d6ad63;
+  --ld-mark-agent-bg: rgba(185, 170, 239, 0.18);
+  --ld-mark-agent-line: #b9aaef;
+  --ld-mark-user-bg: rgba(98, 200, 216, 0.16);
+  --ld-mark-user-line: #62c8d8;
+  --ld-mark-active-bg: rgba(214, 173, 99, 0.34);
+  --ld-mark-active-line: #d6ad63;
+  --ld-mark-resolved-bg: transparent;
+  --ld-mark-resolved-line: #3a4a51;
+}
+
+html.ld-preview,
+html.ld-preview > body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+/* Flow mode (Pages: Off) */
+html.ld-flow #__ld_source {
+  display: flow-root;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--ld-paper);
+  border: 1px solid var(--ld-line);
+}
+
+html.ld-flow #__ld_source > main.document,
+html.ld-flow #__ld_source > main {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding-left: calc(var(--ld-flow-pad-x, 36px) / var(--ld-scale, 1));
+  padding-right: calc(var(--ld-flow-pad-x, 36px) / var(--ld-scale, 1));
+}
+
+html.ld-flow #__ld_source.ld-no-main {
+  padding-top: 32px;
+  padding-bottom: 40px;
+  padding-left: calc(var(--ld-flow-pad-x, 36px) / var(--ld-scale, 1));
+  padding-right: calc(var(--ld-flow-pad-x, 36px) / var(--ld-scale, 1));
+}
+
+/* Pages mode (Pages: On) - Exact Four-Box Model */
+html.ld-pages > body {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+/* Box 1: Measured canonical source - borderless, exact paper.w - 2*margin width */
+html.ld-pages #__ld_source {
+  display: flow-root;
+  box-sizing: border-box;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--ld-content-w);
+  min-width: var(--ld-content-w);
+  max-width: var(--ld-content-w);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html.ld-pages #__ld_source main.document,
+html.ld-pages #__ld_source main,
+html.ld-pages .ld-sheet-clone main.document,
+html.ld-pages .ld-sheet-clone main {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+html.ld-pages hr.page-break {
+  height: 1px;
+  margin: 0;
+  border: 0;
+  visibility: hidden;
+}
+
+/* Sheet stack with canvasPad so box-shadow edges never clip at iframe edge */
+.ld-sheets {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  padding: var(--ld-canvas-pad);
+  box-sizing: border-box;
+  width: 100%;
+}
+
+/* Box 2: Displayed sheet - border-box, exact paper.w x paper.h, 0px CSS border (edge via box-shadow!) */
+.ld-sheet {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--ld-page-w);
+  height: var(--ld-page-h);
+  padding: var(--ld-page-margin);
+  border: 0;
+  background: var(--ld-paper);
+  color: var(--ld-ink);
+  box-shadow: 0 0 0 1px var(--ld-line), 0 2px 10px rgba(0, 0, 0, 0.06);
+  flex-shrink: 0;
+  overflow: clip;
+}
+
+/* Box 3: Clipped slice viewport (overflow: clip prevents focus-induced scrolling!) */
+.ld-sheet-viewport {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: clip;
+}
+
+/* Box 4: Cloned content flow - exact 100% inner width matching #__ld_source bit-for-bit */
+.ld-sheet-clone {
+  display: flow-root;
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.ld-sheet-footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 18px;
+  text-align: center;
+  font-family: var(--ld-mono-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--ld-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Print preference overrides (active only when explicitly non-default) */
+html[data-ld-font] #__ld_source,
+html[data-ld-font] #__ld_source main,
+html[data-ld-font] #__ld_source p,
+html[data-ld-font] #__ld_source li,
+html[data-ld-font] #__ld_source blockquote,
+html[data-ld-font] #__ld_source td,
+html[data-ld-font] #__ld_source th,
+html[data-ld-font] .ld-sheet-clone,
+html[data-ld-font] .ld-sheet-clone main,
+html[data-ld-font] .ld-sheet-clone p,
+html[data-ld-font] .ld-sheet-clone li,
+html[data-ld-font] .ld-sheet-clone blockquote,
+html[data-ld-font] .ld-sheet-clone td,
+html[data-ld-font] .ld-sheet-clone th {
+  font-family: var(--ld-doc-font);
+}
+
+html[data-ld-size] #__ld_source,
+html[data-ld-size] #__ld_source main,
+html[data-ld-size] #__ld_source p,
+html[data-ld-size] #__ld_source li,
+html[data-ld-size] #__ld_source blockquote,
+html[data-ld-size] .ld-sheet-clone,
+html[data-ld-size] .ld-sheet-clone main,
+html[data-ld-size] .ld-sheet-clone p,
+html[data-ld-size] .ld-sheet-clone li,
+html[data-ld-size] .ld-sheet-clone blockquote {
+  font-size: var(--ld-doc-size);
+}
+
+html[data-ld-line] #__ld_source,
+html[data-ld-line] #__ld_source main,
+html[data-ld-line] #__ld_source p,
+html[data-ld-line] #__ld_source li,
+html[data-ld-line] #__ld_source blockquote,
+html[data-ld-line] .ld-sheet-clone,
+html[data-ld-line] .ld-sheet-clone main,
+html[data-ld-line] .ld-sheet-clone p,
+html[data-ld-line] .ld-sheet-clone li,
+html[data-ld-line] .ld-sheet-clone blockquote {
+  line-height: var(--ld-doc-line);
+}
+
+/* Dark mode presentation for user documents (high-specificity without !important) */
+html.ld-preview[data-theme="dark"] #__ld_source,
+html.ld-preview[data-theme="dark"] #__ld_source > main.document,
+html.ld-preview[data-theme="dark"] .ld-sheet {
+  background: var(--ld-paper);
+  color: var(--ld-ink);
+  border-color: var(--ld-line);
+}
+html.ld-preview[data-theme="dark"] .ld-sheet-clone,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone > main.document {
+  background: transparent;
+  color: var(--ld-ink);
+}
+html.ld-preview[data-theme="dark"] #__ld_source h1,
+html.ld-preview[data-theme="dark"] #__ld_source h2,
+html.ld-preview[data-theme="dark"] #__ld_source h3,
+html.ld-preview[data-theme="dark"] #__ld_source h4,
+html.ld-preview[data-theme="dark"] #__ld_source strong,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone h1,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone h2,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone h3,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone h4,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone strong {
+  color: var(--ld-ink-strong);
+}
+html.ld-preview[data-theme="dark"] #__ld_source a,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone a {
+  color: var(--ld-accent);
+}
+html.ld-preview[data-theme="dark"] #__ld_source code,
+html.ld-preview[data-theme="dark"] #__ld_source pre,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone code,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone pre {
+  background: #151d21;
+  color: var(--ld-ink-strong);
+}
+html.ld-preview[data-theme="dark"] #__ld_source section,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone section {
+  border-color: var(--ld-line);
+}
+html.ld-preview[data-theme="dark"] #__ld_source .callout,
+html.ld-preview[data-theme="dark"] .ld-sheet-clone .callout {
+  background: #151d21;
+  color: var(--ld-muted);
+  border-left-color: var(--ld-line-strong);
+}
+
+/* Diff highlights */
+ins.__diff_add {
+  background: var(--ld-good-soft);
+  color: inherit;
+  text-decoration: none;
+  border-radius: 2px;
+}
+del.__diff_del {
+  background: var(--ld-danger-soft);
+  color: var(--ld-danger);
+  text-decoration: line-through;
+}
+ins.__diff_add.__diff_focus,
+del.__diff_del.__diff_focus {
+  outline: 2px solid var(--ld-focus);
+  outline-offset: 1px;
+}
+
+/* Geometry-neutral CSS Custom Highlights (separate rule blocks, spec-allowed properties only) */
+::highlight(ld-comment) {
+  background-color: var(--ld-mark-bg);
+  text-decoration: underline solid var(--ld-mark-line) 1.5px;
+}
+::highlight(ld-comment-agent) {
+  background-color: var(--ld-mark-agent-bg);
+  text-decoration: underline solid var(--ld-mark-agent-line) 1.5px;
+}
+::highlight(ld-comment-user) {
+  background-color: var(--ld-mark-user-bg);
+  text-decoration: underline solid var(--ld-mark-user-line) 1.5px;
+}
+::highlight(ld-comment-resolved) {
+  background-color: var(--ld-mark-resolved-bg);
+  text-decoration: underline dashed var(--ld-mark-resolved-line) 1px;
+}
+::highlight(ld-comment-active) {
+  background-color: var(--ld-mark-active-bg);
+  text-decoration: underline solid var(--ld-mark-active-line) 2px;
+}
+
+/* Native print inside draft frame (for transient clean print iframe) */
+@media print {
+  html, html[data-theme="dark"] {
+    color-scheme: light;
+    --ld-paper: #ffffff;
+    --ld-ink: #172027;
+    --ld-ink-strong: #0a0d0f;
+  }
+  html.ld-preview,
+  html.ld-preview > body {
+    overflow: visible;
+    background: #ffffff;
+    color: #172027;
+  }
+  .ld-sheets {
+    display: none;
+  }
+  html.ld-pages #__ld_source,
+  html.ld-flow #__ld_source {
+    position: static;
+    visibility: visible;
+    pointer-events: auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    border: 0;
+    background: #ffffff;
+    color: #172027;
+  }
+  ins.__diff_add { background: transparent; }
+  del.__diff_del { display: none; }
+}

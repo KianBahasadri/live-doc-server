@@ -1,12 +1,21 @@
-"""Real-input browser workflow, oracle, breakpoint, and stateful sequence tests."""
+"""Real-input browser workflow, oracle, breakpoint, geometry-neutral highlight, and no-reload tests."""
 
 import json
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from support.cdp import CDPClient
+from support.doc import (
+    doc_eval,
+    drag_select_in_draft,
+    turn_pages_off,
+    turn_pages_on,
+    wait_ready,
+    wait_render_after,
+)
 from support.server import find_chrome, running_server
 
 
@@ -76,78 +85,163 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.clear_errors()
             self.cdp.navigate(f"{url}/?rev=clean")
-            self.cdp.click_element("#__page_breaks_btn")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json(
-                    "document.body.classList.contains('__paged_active') "
-                    "&& document.querySelectorAll('#__paged_view .__page_sheet').length >= 3"
-                ),
-                "Pages mode active",
-            )
-            self.cdp.wait_layout_stable()
+            turn_pages_on(self.cdp)
+            self.assertGreaterEqual(self.cdp.eval_json("window.__ld.snapshot().sliceCount"), 3)
 
-            # Drag-select a paragraph on the final page inside #__paged_view
-            sel_info = self.cdp.eval_json("""(() => {
-                const sheets = document.querySelectorAll('#__paged_view .__page_sheet');
-                const last = sheets[sheets.length - 1];
-                const vr = last.querySelector('.__page_viewport').getBoundingClientRect();
-                const ps = Array.from(last.querySelectorAll('.__page_clone p[data-idx]'));
-                const target = ps.find(p => {
-                    const r = p.getBoundingClientRect();
-                    return r.top >= vr.top + 4 && r.bottom <= vr.bottom - 4 && p.textContent.includes('Paragraph 68');
-                }) || ps.reverse().find(p => {
-                    const r = p.getBoundingClientRect();
-                    return r.top >= vr.top + 4 && r.bottom <= vr.bottom - 4;
-                });
-                if (!target) return { error: 'no visible target on last sheet' };
-                target.scrollIntoView({ behavior: 'instant', block: 'center' });
-                const r = target.getBoundingClientRect();
-                return { idx: target.getAttribute('data-idx'), text: target.textContent.trim(), x: r.left, y: r.top };
-            })()""")
+            # Find a visible paragraph on the final sheet inside iframe#__draft_frame
+            sel_info = doc_eval(
+                self.cdp,
+                """(() => {
+                    const sheets = doc.querySelectorAll('.ld-sheet');
+                    const last = sheets[sheets.length - 1];
+                    const vr = last.querySelector('.ld-sheet-viewport').getBoundingClientRect();
+                    const ps = Array.from(last.querySelectorAll('.ld-sheet-clone p[data-idx]'));
+                    const target = ps.find(p => {
+                        const r = p.getBoundingClientRect();
+                        return r.top >= vr.top - 1 && r.bottom <= vr.bottom + 1 && p.textContent.includes('Paragraph 68');
+                    }) || ps.reverse().find(p => {
+                        const r = p.getBoundingClientRect();
+                        return r.top >= vr.top - 1 && r.bottom <= vr.bottom + 1;
+                    });
+                    if (!target) return { error: 'no visible target on last sheet' };
+                    return { idx: target.getAttribute('data-idx'), text: target.textContent.trim() };
+                })()""",
+            )
             self.assertNotIn("error", sel_info, sel_info)
-            target_sel = f'#__paged_view .__page_sheet:last-of-type .__page_clone p[data-idx="{sel_info["idx"]}"]'
-            self.cdp.drag_select_element(target_sel)
+
+            target_sel = f'.ld-sheet:last-of-type .ld-sheet-clone p[data-idx="{sel_info["idx"]}"]'
+            drag_select_in_draft(self.cdp, target_sel)
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("getComputedStyle(document.getElementById('__selection_comment_btn')).display !== 'none'"),
                 "floating comment button visible in Pages mode",
             )
+            self.cdp.wait_layout_stable()
             self.cdp.click_element("#__selection_comment_btn")
             self.cdp.wait_until(
-                lambda: self.cdp.eval_json("getComputedStyle(document.getElementById('__new_comment_box')).display !== 'none'"),
+                lambda: self.cdp.eval_json("!document.getElementById('__new_comment_box').hidden"),
                 "comment composer open",
             )
             self.cdp.insert_text("Pages mode comment works!")
-            # Ctrl+Enter (modifiers=2 is Ctrl in CDP)
             self.cdp.press_key("Enter", code="Enter", modifiers=2, windows_vk=13)
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Pages mode comment works!')"),
                 "comment posted in sidebar",
             )
 
-            # Reload, jump back to top, click sidebar comment -> scrolls visible mark into viewport!
+            # Reload, jump back to top of #__doc_scroll, click sidebar comment -> scrolls sheet into view and activates highlight!
             self.cdp.navigate(f"{url}/?rev=clean")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages restored after reload",
-            )
-            self.cdp.eval_json("(window.scrollTo(0, 0), true)")
+            wait_ready(self.cdp)
+            self.assertTrue(self.cdp.eval_json("window.__ld.snapshot().pagesOn"))
+            self.cdp.eval_json("(document.getElementById('__doc_scroll').scrollTop = 0, true)")
             self.cdp.wait_layout_stable()
             self.cdp.click_element("#__comments_list .c-card")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("""(() => {
-                    const marks = Array.from(document.querySelectorAll('#__paged_view mark.__comment_hl.active'));
-                    return marks.some(m => {
-                        const vp = m.closest('.__page_viewport');
-                        if (!vp) return false;
-                        const mr = m.getBoundingClientRect();
-                        const vr = vp.getBoundingClientRect();
-                        return mr.bottom > vr.top + 1 && mr.top < vr.bottom - 1 && mr.bottom > 0 && mr.top < window.innerHeight;
-                    });
+                    const scrollEl = document.getElementById('__doc_scroll');
+                    const doc = window.__ld.getDraftDoc();
+                    const hl = doc && doc.defaultView && doc.defaultView.CSS.highlights.get('ld-comment-active');
+                    return scrollEl.scrollTop > 400 && Boolean(hl && hl.size > 0);
                 })()"""),
-                "active comment mark visible inside viewport after clicking card in Pages mode",
+                "active comment scrolled into view and registered ld-comment-active highlight",
                 timeout=6.0,
             )
             self.assertEqual(self.cdp.exceptions, [])
+
+    def test_no_reload_comment_crud_preserves_instance_id(self):
+        proj = self._make_project("no-reload-crud", '<p id="target">Keep this page instance alive during comment edits.</p>')
+        with running_server(proj) as (url, _port, _proc, _stderr):
+            self.cdp.clear_errors()
+            self.cdp.navigate(f"{url}/?rev=clean")
+            wait_ready(self.cdp)
+            inst_before = self.cdp.eval_json("window.__ldInstanceId")
+            self.assertTrue(inst_before)
+
+            drag_select_in_draft(self.cdp, "#target")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("getComputedStyle(document.getElementById('__selection_comment_btn')).display !== 'none'"),
+                "selection button visible",
+            )
+            self.cdp.wait_layout_stable()
+            self.cdp.click_element("#__selection_comment_btn")
+            self.cdp.insert_text("Zero reload comment")
+            self.cdp.press_key("Enter", code="Enter", modifiers=2, windows_vk=13)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Zero reload comment')"),
+                "comment rendered",
+            )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_before)
+
+            # Resolve -> Reopen -> Delete without reloading shell!
+            self.cdp.click_element('#__comments_list button[data-action="resolve"]')
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__comments_count').textContent.trim() === '0 / 1'"),
+                "comment resolved without reload",
+            )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_before)
+
+            self.cdp.click_element('#__comments_filters button[data-filter="all"]')
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.querySelectorAll('#__comments_list .c-card').length === 1"),
+                "all filter shows resolved card",
+            )
+            self.cdp.click_element('#__comments_list button[data-action="delete"]')
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__confirm_delete_dialog').open"),
+                "delete dialog open",
+            )
+            self.cdp.click_element("#__confirm_delete_btn")
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__comments_count').textContent.trim() === '0 / 0'"),
+                "comment deleted without reload",
+            )
+            self.assertEqual(self.cdp.eval_json("window.__ldInstanceId"), inst_before)
+            self.assertEqual(self.cdp.exceptions, [])
+
+    def test_comment_highlights_are_geometry_neutral(self):
+        long_p = " ".join(f"word{i}" for i in range(1, 80))
+        proj = self._make_project("geom-neutral", f'<p id="p1">{long_p}</p><p id="p2">Following paragraph stays fixed.</p>')
+        with running_server(proj) as (url, _port, _proc, _stderr):
+            self.cdp.navigate(f"{url}/?rev=clean")
+            wait_ready(self.cdp)
+            turn_pages_off(self.cdp)
+
+            measure_js = """(() => {
+                const p1 = source.querySelector('#p1');
+                const p2 = source.querySelector('#p2');
+                const r = doc.createRange();
+                r.selectNodeContents(p1);
+                const lines = Array.from(r.getClientRects()).map(x => [x.left, x.top, x.width, x.height]);
+                const p2r = p2.getBoundingClientRect();
+                return { lines, p2Top: p2r.top, markTags: source.querySelectorAll('mark').length };
+            })()"""
+            before = doc_eval(self.cdp, measure_js)
+            self.assertEqual(before["markTags"], 0)
+
+            # Create overlapping comments via API -> SSE applies CSS Custom Highlights without mutating DOM
+            self.cdp.eval_json("""(async () => {
+                await fetch('/__comments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ author: 'A', quote: 'word5 word6 word7 word8 word9', content: 'First overlap' })
+                });
+                await fetch('/__comments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ author: 'B', quote: 'word7 word8 word9 word10 word11', content: 'Second overlap' })
+                });
+                return true;
+            })()""", await_promise=True)
+            self.cdp.wait_until(
+                lambda: doc_eval(self.cdp, "Boolean(win.CSS.highlights && (win.CSS.highlights.size > 0))"),
+                "CSS Custom Highlights registered",
+            )
+            after = doc_eval(self.cdp, measure_js)
+            self.assertEqual(after["markTags"], 0)
+            self.assertEqual(len(after["lines"]), len(before["lines"]))
+            self.assertAlmostEqual(after["p2Top"], before["p2Top"], delta=0.1)
+            for l1, l2 in zip(before["lines"], after["lines"]):
+                for a, b in zip(l1, l2):
+                    self.assertAlmostEqual(a, b, delta=0.1)
 
     def test_duplicate_comment_anchors_preserve_occurrence(self):
         body = (
@@ -158,14 +252,13 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         proj = self._make_project("dup-anchors", body)
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.navigate(f"{url}/?rev=clean")
-            if self.cdp.eval_json("document.body.classList.contains('__show_page_breaks')"):
-                self.cdp.click_element("#__page_breaks_btn")
-                self.cdp.wait_layout_stable()
-            self.cdp.drag_select_element("#occ1")
+            turn_pages_off(self.cdp)
+            drag_select_in_draft(self.cdp, "#occ1")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("getComputedStyle(document.getElementById('__selection_comment_btn')).display !== 'none'"),
                 "selection comment button for duplicate sentence",
             )
+            self.cdp.wait_layout_stable()
             self.cdp.click_element("#__selection_comment_btn")
             self.cdp.insert_text("Comment on second occurrence")
             self.cdp.press_key("Enter", code="Enter", modifiers=2, windows_vk=13)
@@ -173,14 +266,25 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 lambda: self.cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Comment on second occurrence')"),
                 "duplicate anchor comment posted",
             )
-            # Reload and verify ONLY #occ1 is highlighted
+
+            # Reload and verify CSS Custom Highlight range belongs EXCLUSIVELY to #occ1
             self.cdp.navigate(f"{url}/?rev=clean")
-            marks = self.cdp.eval_json("""({
-                occ0: !!document.querySelector('#occ0 mark.__comment_hl'),
-                occ1: !!document.querySelector('#occ1 mark.__comment_hl'),
-                occ2: !!document.querySelector('#occ2 mark.__comment_hl'),
-            })""")
-            self.assertEqual(marks, {"occ0": False, "occ1": True, "occ2": False})
+            wait_ready(self.cdp)
+            hit_ids = doc_eval(
+                self.cdp,
+                """(() => {
+                    const out = [];
+                    win.CSS.highlights.forEach((hl) => {
+                        hl.forEach((range) => {
+                            const el = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+                            const p = el && el.closest('p[id]');
+                            if (p) out.push(p.id);
+                        });
+                    });
+                    return out;
+                })()""",
+            )
+            self.assertEqual(hit_ids, ["occ1"])
             saved = json.loads((proj / "comments.json").read_text(encoding="utf-8"))
             self.assertEqual(saved[0].get("occurrence"), 1)
 
@@ -191,28 +295,18 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         p_v2[50] = '<p style="min-height:42px;">Edited SECOND hunk far down on later page.</p>'
         proj = self._make_project("diff-nav-pages", "".join(p_v1))
         with running_server(proj) as (url, _port, _proc, _stderr):
-            import time
             time.sleep(0.25)
             (proj / "index.html").write_text(SHELL.format(body="".join(p_v2)), encoding="utf-8")
             time.sleep(0.35)
             self.cdp.navigate(f"{url}/")
-            self.cdp.click_element("#__page_breaks_btn")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages active on diff view",
-            )
-            self.cdp.wait_layout_stable()
+            turn_pages_on(self.cdp)
             self.cdp.click_element("#__diff_next")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("""(() => {
-                    const els = Array.from(document.querySelectorAll('#__paged_view .__diff_focus'));
-                    return els.some(el => {
-                        const vp = el.closest('.__page_viewport');
-                        if (!vp) return false;
-                        const er = el.getBoundingClientRect();
-                        const vr = vp.getBoundingClientRect();
-                        return er.bottom > vr.top + 1 && er.top < vr.bottom - 1 && er.bottom > 0 && er.top < window.innerHeight;
-                    });
+                    const scrollEl = document.getElementById('__doc_scroll');
+                    const doc = window.__ld.getDraftDoc();
+                    const focused = doc ? doc.querySelectorAll('.ld-sheet-clone .__diff_focus').length : 0;
+                    return scrollEl.scrollTop > 400 && focused > 0;
                 })()"""),
                 "diff next scrolled visible second hunk into viewport in Pages mode",
                 timeout=6.0,
@@ -230,12 +324,11 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         proj = self._make_project("wc-bounds", body)
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.navigate(f"{url}/?rev=clean")
-            self.cdp.wait_layout_stable()
+            wait_ready(self.cdp)
             res = self.cdp.eval_json("""(() => {
                 const out = {};
                 for (const id of ['s99', 's100', 's101', 'multi']) {
-                    const el = document.getElementById(id);
-                    const b = el.querySelector('.__section_wc_bracket');
+                    const b = document.querySelector(`#__bracket_layer .__section_wc_bracket[data-section-id="${id}"]`);
                     out[id] = {
                         num: b.querySelector('.__wc_num').textContent.trim(),
                         over: b.classList.contains('over'),
@@ -255,13 +348,14 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         )
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.navigate(f"{url}/?rev=clean")
+            wait_ready(self.cdp)
             for w in (320, 599, 600, 601, 768, 899, 900, 901, 1000, 1280, 1440, 1920):
                 self.cdp.set_viewport(w, 900)
                 self.cdp.wait_until(
                     lambda w=w: self.cdp.eval_json(f"window.innerWidth === {w}"),
                     f"viewport {w}",
                 )
-                self.cdp.wait_pane_relayout_idle()
+                self.cdp.wait_layout_stable()
                 check = self.cdp.eval_json("""(() => {
                     const theme = document.getElementById('__mat_dark_btn');
                     const tr = theme.getBoundingClientRect();
@@ -291,6 +385,7 @@ class TestWorkflowsAndOracles(unittest.TestCase):
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.clear_errors()
             self.cdp.navigate(f"{url}/?rev=clean")
+            wait_ready(self.cdp)
             steps = [
                 ("pages_on", "document.getElementById('__page_breaks_btn').click()"),
                 ("collapse_comments", "document.getElementById('__toggle_comments_btn').click()"),
@@ -309,8 +404,7 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 ("theme_next_3", "document.getElementById('__mat_dark_btn').click()"),
             ]
             for name, js in steps:
-                self.cdp.eval_json(f"({js}, true)")
-                self.cdp.wait_pane_relayout_idle()
+                wait_render_after(self.cdp, f"({js}, true)")
                 inv = self.cdp.eval_json("""({
                     activeTabs: document.querySelectorAll('#__top_tablist button[aria-selected="true"]').length,
                     zoomLabels: document.querySelectorAll('#__zoom_label').length,

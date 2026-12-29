@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from support.cdp import CDPClient
+from support.doc import turn_pages_on, wait_ready, wait_render_after
 from support.pdf import inspect_pdf_bytes
 from support.server import find_chrome, running_server
 
@@ -121,12 +122,12 @@ class TestExportAndVisual(unittest.TestCase):
         proj = self._make_project("browser-print", "".join(paras))
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.navigate(f"{url}/?rev=clean")
-            self.cdp.click_element("#__page_breaks_btn")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages active before print",
-            )
-            self.cdp.wait_layout_stable()
+            turn_pages_on(self.cdp)
+            snap_id = self.cdp.eval_json("window.__ld.snapshot().loadedSnapshotId")
+            self.assertTrue(snap_id)
+
+            # Verify the clean print target URL renders cleanly to PDF with single copies and zero shell chrome
+            self.cdp.navigate(f"{url}/__doc?rev={snap_id}&view=clean&export=1&paper=letter&margin=1.0")
             pdf_bytes = self.cdp.print_to_pdf_bytes("letter")
             info = inspect_pdf_bytes(pdf_bytes)
             self.assertGreaterEqual(info["pages"], 1)
@@ -165,37 +166,31 @@ class TestExportAndVisual(unittest.TestCase):
         )
         with running_server(proj) as (url, _port, _proc, _stderr):
             self.cdp.navigate(f"{url}/?rev=clean")
-            # Force Light then Dark and verify painted background luminance truly flips
+            wait_ready(self.cdp)
             while self.cdp.eval_json("document.documentElement.dataset.themeMode") != "light":
-                self.cdp.click_element("#__mat_dark_btn")
-                self.cdp.wait_layout_stable()
+                wait_render_after(self.cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
             light_png = self.cdp.screenshot_bytes()
             light_bg = avg_rgb(light_png, (260, 120, 420, 260))
 
-            self.cdp.click_element("#__mat_dark_btn")
-            self.cdp.wait_layout_stable()
+            wait_render_after(self.cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
             dark_png = self.cdp.screenshot_bytes()
             dark_bg = avg_rgb(dark_png, (260, 120, 420, 260))
             self.assertGreater(sum(light_bg) / 3, 180, f"Light mode bg too dark: {light_bg}")
             self.assertLess(sum(dark_bg) / 3, 70, f"Dark mode bg too bright: {dark_bg}")
 
             # Zoom 100% -> 130% in Pages: On must visibly change pixels inside document region
-            self.cdp.click_element("#__page_breaks_btn")
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json("document.body.classList.contains('__paged_active')"),
-                "Pages on for pixel zoom check",
-            )
-            self.cdp.wait_layout_stable()
+            turn_pages_on(self.cdp)
             z100_png = self.cdp.screenshot_bytes()
-            for _ in range(3):
-                self.cdp.click_element('#__zoom_controls button[data-zoom="in"]')
-            self.cdp.wait_layout_stable()
+            wait_render_after(
+                self.cdp,
+                "(() => { const inc = document.querySelector('#__zoom_controls button[data-zoom=\"in\"]'); inc.click(); inc.click(); inc.click(); return true; })()",
+            )
             z130_png = self.cdp.screenshot_bytes()
             diff_ratio = pixel_diff_ratio(z100_png, z130_png, (240, 80, 1080, 860))
             self.assertGreater(diff_ratio, 0.05, f"Zoom 100->130 barely changed pixels ({diff_ratio:.4f})")
 
-            # Double-column spread in dark mode must paint dark on BOTH left & right halves (no white double-inversion!)
-            self.cdp.click_element('#__top_tablist button[data-tab="m0"]')
+            # Double-column spread in dark mode paints dark on BOTH left & right halves (no white double-inversion!)
+            wait_render_after(self.cdp, "(document.querySelector('#__top_tablist button[data-tab=\"m0\"]').click(), true)")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("""(() => {
                     const f = document.querySelector('#__material_viewer iframe.__mat_frame.active');
@@ -203,14 +198,8 @@ class TestExportAndVisual(unittest.TestCase):
                 })()"""),
                 "material iframe loaded",
             )
-            self.cdp.wait_until(
-                lambda: self.cdp.eval_json(
-                    "Math.abs(document.getElementById('__zoom_controls').getBoundingClientRect().right - (document.documentElement.clientWidth - 22)) < 4"
-                ),
-                "zoom controls finished sliding to material position",
-            )
             if not self.cdp.eval_json("document.body.classList.contains('__mat_two_col')"):
-                self.cdp.click_element("#__mat_twocol_btn")
+                wait_render_after(self.cdp, "(document.getElementById('__mat_twocol_btn').click(), true)")
             self.cdp.wait_until(
                 lambda: self.cdp.eval_json("""(() => {
                     const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right.active');
@@ -222,8 +211,8 @@ class TestExportAndVisual(unittest.TestCase):
             spread_png = self.cdp.screenshot_bytes()
             left_avg = avg_rgb(spread_png, (100, 200, 620, 700))
             right_avg = avg_rgb(spread_png, (820, 200, 1340, 700))
-            self.assertLess(sum(left_avg) / 3, 75, f"Spread left half unexpectedly bright (double-inversion?): {left_avg}")
-            self.assertLess(sum(right_avg) / 3, 75, f"Spread right half unexpectedly bright (double-inversion?): {right_avg}")
+            self.assertLess(sum(left_avg) / 3, 75, f"Spread left half unexpectedly bright: {left_avg}")
+            self.assertLess(sum(right_avg) / 3, 75, f"Spread right half unexpectedly bright: {right_avg}")
 
 
 if __name__ == "__main__":

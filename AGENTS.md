@@ -1,6 +1,6 @@
-# AGENTS.md — `live-doc-server`
+# AGENTS.md, `live-doc-server`
 
-> **CRITICAL — PUBLIC REPOSITORY WARNING (NON-NEGOTIABLE)**
+> **CRITICAL, PUBLIC REPOSITORY WARNING (NON-NEGOTIABLE)**
 >
 > **This is a PUBLIC GitHub repository.** It is **incredibly important** that you **NEVER** accidentally commit, stage, copy, paste, or push:
 > - University **course materials** (syllabi, assignment prompts, marking rubrics, lecture slides, transcripts, exams, or readings)
@@ -16,19 +16,23 @@
 
 ## Project Overview
 
-`live-doc-server` is a zero-dependency, Python 3 standard-library live-reload server for iterating on HTML documents in a browser alongside an AI agent or editor.
+`live-doc-server` is a zero-dependency, Python 3 standard-library live-reload server with a static native ES-module UI (`ui/`) for iterating on HTML documents in a browser alongside an AI agent or editor. See `PLAN.md` for the full architectural specification.
 
 ### Architecture
-- **`live_server.py`** — Single-file stdlib Python server (`http.server`, `socketserver`, `difflib`, `threading`).
-  - **SSE instant reload (`/__events`)**: Watches target `index.html`, `comments.json`, and `materials/` for changes and pushes reload signals.
-  - **Self-restarting code watcher**: Watches `live_server.py` itself, verifies syntax with `compile()`, shuts down cleanly, and re-execs via `os.execv` so UI/server edits reload live in the browser (`retry: 400`).
-  - **Edit History sidebar**: Tracks in-memory snapshots per session with clickable token-level `<ins>` / `<del>` diffs and a `Clean View` (`/?rev=clean`).
-  - **Comments sidebar & API (`/__comments`)**: Anchors comments to text selections inside `<main>`, supports replies, resolve/reopen, and delete, persisted to `<target>/comments.json`. Comments are created exclusively via text selection.
-  - **Top reference tabs (`<target>/materials/`)**: Auto-discovers `.pdf`, `.html`, `.md`, `.txt` files (or reads optional `materials/tabs.json`) and renders them in full-height tabs without reloading the draft.
-  - **Word count HUD & margin brackets**: Bottom-right selection word count HUD, plus per-section `n / x` margin brackets for any element annotated with `data-word-max` / `data-word-limit` (optional `data-word-min`, `data-limit-label`, `data-limit-exclude`). Neutral monochrome unless over limit (red when `n > max`).
-  - **Print-ready (`@media print`)**: Strips all server chrome, sidebars, highlights, zoom, and badges so `Ctrl+P → Save as PDF` outputs only the clean document.
+- **`live_server.py`**: Stdlib-only Python server (`http.server`, `socketserver`, `difflib`, `threading`), resolving UI assets symlink-safely via `BASE_DIR = Path(__file__).resolve().parent`.
+  - **Localhost security**: Binds to `127.0.0.1`, validates `Host` (`403`), enforces same-origin `Origin` (`403`), and requires `Content-Type: application/json` on mutating `POST` routes (`415`).
+  - **Surgical SSE (`/__events`)**: Emits typed snapshots (`boot`, `shell`, `projects`, `doc`, `comments`, `materials`) so comment and content updates keep the shell alive without full reloads.
+  - **Self-restarting watcher**: Watches `live_server.py` (guarded with in-memory `compile()`), `ui/*` (debounced `shell` hash bump), and each project's target HTML, `comments.json`, and `materials/`.
+  - **Edit History & diff engine**: Tracks Git commits (with ancestor-repo safety guard falling back to in-memory snapshots) with token-level `<ins>` / `<del>` diffs and clean exports (`/__export.pdf`, `/__export.md`, `/__export.git.zip`).
+  - **Atomic comments API (`/__comments`)**: Conflict-checked SHA-256 reloads, `fsync` + `os.replace` writes, and monotonic `X-Comments-Version` headers.
+- **`ui/`**: Zero-build static ES-module shell served from `/__ui/<asset>` (strict allowlist):
+  - `shell.html`, `shell.css`, `document.css`, `pdf-viewer.html`
+  - `app.js`, `store.js`, `zoom.js`, `document.js`, `pagination.js`, `text_index.js`, `comments.js`, `history.js`, `materials.js`
+  - **Cascade isolation**: Shell lives in top-level DOM; drafts render inside same-origin `iframe#__draft_frame`; HTML materials run in `sandbox="allow-same-origin"` frames.
+  - **Geometry-neutral annotations**: Comment highlights use the CSS Custom Highlight API inside the draft iframe with zero DOM mutation.
+  - **Exact four-box Pages mode**: Pure `computePageSlices()` + `mapDocYToSheetY()` in `pagination.js`, zero-border `box-shadow` sheets, and transient clean print iframes.
 
 ### Conventions
-- Keep `live_server.py` **zero-dependency** (Python 3 stdlib only, no `pip`, no build step, no `node_modules`).
-- Never hardcode personal names, course names, assignment slugs, or private paths into `live_server.py` or `example/`. Use CLI flags (`--port`, `--author`, `<target>`) or environment variables (`PORT`, `LIVE_DOC_AUTHOR`).
-- Verify syntax (`python3 -m py_compile live_server.py`) and test against `./example` before committing changes.
+- Keep `live_server.py` and `ui/` **zero-dependency** (Python 3 stdlib + native browser ES modules only, no `pip`, no `npm`, no build step).
+- Never hardcode personal names, course names, assignment slugs, or private paths into `live_server.py`, `ui/`, `tests/`, or `example/`.
+- Verify syntax (`python3 -m py_compile live_server.py`), run `python3 run_tests.py --require-browser --min-tests 55`, and run `python3 scripts/run_mutation_check.py` before committing changes.

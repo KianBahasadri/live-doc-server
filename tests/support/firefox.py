@@ -223,6 +223,21 @@ class FirefoxBiDiClient:
             })()""",
             await_promise=True,
         )
+        has_shell = self.eval_json("Boolean(document.getElementById('__shell_root'))")
+        if has_shell:
+            self.wait_until(
+                lambda: self.eval_json("Boolean(window.__ld && window.__ld.ready)"),
+                "Firefox window.__ld.ready",
+                timeout=8.0,
+                interval=0.04,
+            )
+            self.eval_json(
+                """(async () => {
+                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                    return true;
+                })()""",
+                await_promise=True,
+            )
 
     def navigate(self, url: str, ready_js: str | None = None, timeout: float = 8.0):
         self.call(

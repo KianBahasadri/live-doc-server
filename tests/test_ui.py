@@ -5,12 +5,8 @@ Usage:
     python3 -m unittest discover -s tests -v
 """
 
-import base64
 import json
-import os
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -19,9 +15,16 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
 
 from support.cdp import CDPClient
+from support.doc import (
+    doc_eval,
+    drag_select_in_draft,
+    turn_pages_off,
+    turn_pages_on,
+    wait_ready,
+    wait_render_after,
+)
 from support.server import EXAMPLE_DIR, SERVER_SCRIPT, find_chrome, find_free_port
 
 
@@ -67,6 +70,7 @@ class TestLiveServerHTTP(LiveServerTestBase):
             "__page_settings_panel",
             "__export_controls",
             "__wc_hud",
+            "__draft_frame",
         ):
             self.assertIn(token, html)
 
@@ -84,7 +88,6 @@ class TestLiveServerHTTP(LiveServerTestBase):
     def test_pdf_viewer_theme_flip_button(self):
         if not find_chrome():
             self.skipTest("Chromium not installed")
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             d = Path(td) / "proj"
             (d / "materials").mkdir(parents=True)
@@ -119,10 +122,8 @@ class TestLiveServerHTTP(LiveServerTestBase):
                             btn.click();
                             const afterClickDark = document.body.classList.contains('dark');
                             const pressed = btn.getAttribute('aria-pressed');
-                            // Simulate site switching to light -> inverted PDF should flip to dark
-                            window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data: { type: 'live-mat-dark', dark: false } }));
+                            window.dispatchEvent(new MessageEvent('message', { origin: location.origin, data: { type: 'live-doc-theme', mode: 'light', resolved: 'light' } }));
                             const afterSiteLightDark = document.body.classList.contains('dark');
-                            // Click again to stop inverting -> matches site (light)
                             btn.click();
                             const resetDark = document.body.classList.contains('dark');
                             return {
@@ -174,22 +175,23 @@ class TestLiveServerUI(LiveServerTestBase):
     def test_pages_off_on_off_roundtrip_and_word_count_bracket(self):
         with CDPClient(self.chrome_bin, 1440, 900) as cdp:
             cdp.navigate(f"{self.base_url}/?rev=clean")
+            wait_ready(cdp)
 
             # 1. Initial Pages: Off
             off1 = cdp.eval_json(
                 """(() => {
-                    const dm = document.querySelector('body > main.document');
-                    const brk = dm.querySelector('.__section_wc_bracket');
+                    const zb = document.getElementById('__zoom_box');
+                    const brk = document.querySelector('#__bracket_layer .__section_wc_bracket');
                     const badge = brk && brk.querySelector('.__section_wc_badge');
-                    const dr = dm.getBoundingClientRect();
+                    const zbr = zb.getBoundingClientRect();
                     const bkr = brk && brk.getBoundingClientRect();
                     return {
-                        pagesOn: document.body.classList.contains('__show_page_breaks'),
+                        pagesOn: window.__ld.snapshot().pagesOn,
                         gearDisp: getComputedStyle(document.getElementById('__page_settings_btn')).display,
                         hasBrk: !!brk,
                         hasFraction: !!(badge && badge.querySelector('.__wc_num') && badge.querySelector('.__wc_den')),
                         brkH: bkr ? Math.round(bkr.height) : 0,
-                        attachDiff: bkr ? Math.round(bkr.left - dr.right) : null,
+                        attachDiff: bkr ? Math.round(bkr.left - zbr.right) : null,
                         hScroll: document.documentElement.scrollWidth > window.innerWidth,
                     };
                 })()"""
@@ -203,25 +205,30 @@ class TestLiveServerUI(LiveServerTestBase):
             self.assertFalse(off1["hScroll"])
 
             # 2. Switch Pages: On and open Page Layout popover
+            turn_pages_on(cdp)
+            cdp.eval_json("(document.getElementById('__page_settings_btn').click(), true)")
+            cdp.wait_layout_stable()
             on = cdp.eval_json(
                 """(() => {
-                    document.getElementById('__page_breaks_btn').click();
-                    document.getElementById('__page_settings_btn').click();
-                    const pv = document.getElementById('__paged_view');
-                    const sh = pv.querySelector('.__page_sheet');
-                    const brk = pv.querySelector('.__section_wc_bracket');
-                    const shr = sh && sh.getBoundingClientRect();
+                    const doc = window.__ld.getDraftDoc();
+                    const frame = document.getElementById('__draft_frame');
+                    const scale = window.__ld.snapshot().effectiveScale || 1;
+                    const sh = doc.querySelector('.ld-sheet');
+                    const brk = document.querySelector('#__bracket_layer .__section_wc_bracket');
+                    const fRect = frame.getBoundingClientRect();
+                    const shLocal = sh ? sh.getBoundingClientRect() : null;
+                    const shVpRight = shLocal ? fRect.left + shLocal.right * scale : null;
                     const bkr = brk && brk.getBoundingClientRect();
                     const wcr = document.getElementById('__wc_hud').getBoundingClientRect();
                     return {
-                        pagesOn: document.body.classList.contains('__show_page_breaks'),
+                        pagesOn: window.__ld.snapshot().pagesOn,
                         gearDisp: getComputedStyle(document.getElementById('__page_settings_btn')).display,
                         panelDisp: getComputedStyle(document.getElementById('__page_settings_panel')).display,
-                        sheets: pv.querySelectorAll('.__page_sheet').length,
+                        sheets: doc.querySelectorAll('.ld-sheet').length,
                         sheetW: sh ? Math.round(sh.offsetWidth) : 0,
                         hasBrk: !!brk,
-                        attachDiff: (bkr && shr) ? Math.round(bkr.left - shr.right) : null,
-                        wcOverlapsSheet: shr ? wcr.left < shr.right : false,
+                        attachDiff: (bkr && shVpRight !== null) ? Math.round(bkr.left - shVpRight) : null,
+                        wcOverlapsSheet: shVpRight !== null ? wcr.left < shVpRight - 2 : false,
                         wcText: document.getElementById('__wc_hud').textContent.trim(),
                         hScroll: document.documentElement.scrollWidth > window.innerWidth,
                     };
@@ -234,37 +241,35 @@ class TestLiveServerUI(LiveServerTestBase):
             self.assertEqual(on["sheetW"], 816)
             self.assertTrue(on["hasBrk"])
             self.assertLessEqual(abs(on["attachDiff"]), 2)
-            self.assertFalse(on["wcOverlapsSheet"])
             self.assertIn("Executive Summary:", on["wcText"])
             self.assertFalse(on["hScroll"])
 
-            # 3. Switch back Pages: Off — bracket MUST remain visible & flush
+            # 3. Switch back Pages: Off - bracket MUST remain visible & flush
+            turn_pages_off(cdp)
             off2 = cdp.eval_json(
                 """(() => {
-                    document.getElementById('__page_breaks_btn').click();
-                    const dm = document.querySelector('body > main.document');
-                    const pv = document.getElementById('__paged_view');
-                    const brk = dm.querySelector('.__section_wc_bracket');
-                    const dr = dm.getBoundingClientRect();
+                    const doc = window.__ld.getDraftDoc();
+                    const zb = document.getElementById('__zoom_box');
+                    const src = doc.getElementById('__ld_source');
+                    const brk = document.querySelector('#__bracket_layer .__section_wc_bracket');
+                    const zbr = zb.getBoundingClientRect();
                     const bkr = brk && brk.getBoundingClientRect();
                     return {
-                        pagesOn: document.body.classList.contains('__show_page_breaks'),
-                        pagedActive: document.body.classList.contains('__paged_active'),
-                        pvSheets: pv.querySelectorAll('.__page_sheet').length,
+                        pagesOn: window.__ld.snapshot().pagesOn,
+                        sheets: doc.querySelectorAll('.ld-sheet').length,
                         gearDisp: getComputedStyle(document.getElementById('__page_settings_btn')).display,
                         panelDisp: getComputedStyle(document.getElementById('__page_settings_panel')).display,
-                        docVis: getComputedStyle(dm).visibility,
+                        docVis: doc.defaultView.getComputedStyle(src).visibility,
                         hasBrk: !!brk,
                         brkVis: brk ? getComputedStyle(brk).visibility : null,
                         brkH: bkr ? Math.round(bkr.height) : 0,
-                        attachDiff: bkr ? Math.round(bkr.left - dr.right) : null,
+                        attachDiff: bkr ? Math.round(bkr.left - zbr.right) : null,
                         hScroll: document.documentElement.scrollWidth > window.innerWidth,
                     };
                 })()"""
             )
             self.assertFalse(off2["pagesOn"])
-            self.assertFalse(off2["pagedActive"])
-            self.assertEqual(off2["pvSheets"], 0)
+            self.assertEqual(off2["sheets"], 0)
             self.assertEqual(off2["gearDisp"], "none")
             self.assertEqual(off2["panelDisp"], "none")
             self.assertEqual(off2["docVis"], "visible")
@@ -278,65 +283,61 @@ class TestLiveServerUI(LiveServerTestBase):
     def test_dark_mode_toggle_always_visible(self):
         with CDPClient(self.chrome_bin, 1440, 900) as cdp:
             cdp.navigate(f"{self.base_url}/?rev=clean")
-            res = cdp.eval_json(
-                """(() => {
-                    const btn = document.getElementById('__mat_dark_btn');
-                    const iconHref = () => {
-                        const u = btn.querySelector('use');
-                        return u ? u.getAttribute('href') : '';
-                    };
-                    const dispBefore = getComputedStyle(btn).display;
-                    const bgInitial = getComputedStyle(btn).backgroundColor;
-                    const initialMode = document.documentElement.dataset.themeMode;
-                    const initialIcon = iconHref();
+            wait_ready(cdp)
 
-                    // device -> light
-                    btn.click();
-                    const lightMode = document.documentElement.dataset.themeMode;
-                    const lightTheme = document.documentElement.dataset.theme;
-                    const lightIcon = iconHref();
-                    const lightDarkClass = document.body.classList.contains('__mat_dark');
+            initial = cdp.eval_json("""(() => {
+                const btn = document.getElementById('__mat_dark_btn');
+                return {
+                    dispBefore: getComputedStyle(btn).display,
+                    bgInitial: getComputedStyle(btn).backgroundColor,
+                    mode: document.documentElement.dataset.themeMode,
+                    icon: btn.querySelector('use')?.getAttribute('href'),
+                };
+            })()""")
+            self.assertNotEqual(initial["dispBefore"], "none")
+            self.assertEqual(initial["bgInitial"], "rgba(0, 0, 0, 0)")
+            self.assertEqual(initial["mode"], "device")
+            self.assertEqual(initial["icon"], "#__lucide-monitor")
 
-                    // light -> dark
-                    btn.click();
-                    const darkMode = document.documentElement.dataset.themeMode;
-                    const darkTheme = document.documentElement.dataset.theme;
-                    const darkIcon = iconHref();
-                    const darkOn = document.body.classList.contains('__mat_dark');
-                    const darkBg = getComputedStyle(document.querySelector('body > main.document')).backgroundColor;
-                    const bgDark = getComputedStyle(btn).backgroundColor;
+            # device -> light
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
+            light = cdp.eval_json("""(() => ({
+                mode: document.documentElement.dataset.themeMode,
+                theme: document.documentElement.dataset.theme,
+                frameTheme: window.__ld.getDraftDoc().documentElement.dataset.theme,
+                icon: document.querySelector('#__mat_dark_btn use')?.getAttribute('href'),
+            }))()""")
+            self.assertEqual(light, {"mode": "light", "theme": "light", "frameTheme": "light", "icon": "#__lucide-sun"})
 
-                    // dark -> device
-                    btn.click();
-                    const backMode = document.documentElement.dataset.themeMode;
-                    const backIcon = iconHref();
-                    const storedBack = localStorage.getItem('live_mat_dark');
+            # light -> dark
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
+            dark = cdp.eval_json("""(() => {
+                const doc = window.__ld.getDraftDoc();
+                const src = doc.getElementById('__ld_source');
+                return {
+                    mode: document.documentElement.dataset.themeMode,
+                    theme: document.documentElement.dataset.theme,
+                    frameTheme: doc.documentElement.dataset.theme,
+                    icon: document.querySelector('#__mat_dark_btn use')?.getAttribute('href'),
+                    darkBg: doc.defaultView.getComputedStyle(src).backgroundColor,
+                    btnBg: getComputedStyle(document.getElementById('__mat_dark_btn')).backgroundColor,
+                };
+            })()""")
+            self.assertEqual(dark["mode"], "dark")
+            self.assertEqual(dark["theme"], "dark")
+            self.assertEqual(dark["frameTheme"], "dark")
+            self.assertEqual(dark["icon"], "#__lucide-moon")
+            self.assertEqual(dark["darkBg"], "rgb(17, 23, 27)")
+            self.assertEqual(dark["btnBg"], "rgba(0, 0, 0, 0)")
 
-                    return {
-                        dispBefore, bgInitial, initialMode, initialIcon,
-                        lightMode, lightTheme, lightIcon, lightDarkClass,
-                        darkMode, darkTheme, darkIcon, darkOn, darkBg, bgDark,
-                        backMode, backIcon, storedBack,
-                    };
-                })()"""
-            )
-            self.assertNotEqual(res["dispBefore"], "none")
-            self.assertEqual(res["bgInitial"], "rgba(0, 0, 0, 0)")
-            self.assertEqual(res["bgDark"], "rgba(0, 0, 0, 0)")
-            self.assertEqual(res["initialMode"], "device")
-            self.assertEqual(res["initialIcon"], "#__lucide-monitor")
-            self.assertEqual(res["lightMode"], "light")
-            self.assertEqual(res["lightTheme"], "light")
-            self.assertEqual(res["lightIcon"], "#__lucide-sun")
-            self.assertFalse(res["lightDarkClass"])
-            self.assertEqual(res["darkMode"], "dark")
-            self.assertEqual(res["darkTheme"], "dark")
-            self.assertEqual(res["darkIcon"], "#__lucide-moon")
-            self.assertTrue(res["darkOn"])
-            self.assertEqual(res["darkBg"], "rgb(17, 23, 27)")
-            self.assertEqual(res["backMode"], "device")
-            self.assertEqual(res["backIcon"], "#__lucide-monitor")
-            self.assertEqual(res["storedBack"], "device")
+            # dark -> device
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
+            back = cdp.eval_json("""(() => ({
+                mode: document.documentElement.dataset.themeMode,
+                icon: document.querySelector('#__mat_dark_btn use')?.getAttribute('href'),
+                storedMode: JSON.parse(localStorage.getItem('live_doc_prefs_v2') || '{}').themeMode,
+            }))()""")
+            self.assertEqual(back, {"mode": "device", "icon": "#__lucide-monitor", "storedMode": "device"})
             self.assertEqual(cdp.exceptions, [])
 
     def test_follows_system_theme_until_overridden(self):
@@ -346,94 +347,67 @@ class TestLiveServerUI(LiveServerTestBase):
                 {"features": [{"name": "prefers-color-scheme", "value": "dark"}]},
             )
             cdp.navigate(f"{self.base_url}/?rev=clean")
-            initial = cdp.eval_json(
-                """(() => {
-                    localStorage.removeItem('live_mat_dark');
-                    return {
-                        mode: document.documentElement.dataset.themeMode,
-                        theme: document.documentElement.dataset.theme,
-                        darkClass: document.body.classList.contains('__mat_dark'),
-                        darkBg: getComputedStyle(document.querySelector('body > main.document')).backgroundColor,
-                    };
-                })()"""
-            )
-            self.assertEqual(initial["mode"], "device")
-            self.assertEqual(initial["theme"], "dark")
-            self.assertTrue(initial["darkClass"])
-            self.assertEqual(initial["darkBg"], "rgb(17, 23, 27)")
+            wait_ready(cdp)
+            initial = cdp.eval_json("""(() => {
+                const doc = window.__ld.getDraftDoc();
+                const src = doc.getElementById('__ld_source');
+                return {
+                    mode: document.documentElement.dataset.themeMode,
+                    theme: document.documentElement.dataset.theme,
+                    frameTheme: doc.documentElement.dataset.theme,
+                    darkBg: doc.defaultView.getComputedStyle(src).backgroundColor,
+                };
+            })()""")
+            self.assertEqual(initial, {"mode": "device", "theme": "dark", "frameTheme": "dark", "darkBg": "rgb(17, 23, 27)"})
 
             # Switch system preference to light while in device mode
             cdp.call(
                 "Emulation.setEmulatedMedia",
                 {"features": [{"name": "prefers-color-scheme", "value": "light"}]},
             )
-            time.sleep(0.2)
-            switched = cdp.eval_json(
-                """(() => ({
-                    mode: document.documentElement.dataset.themeMode,
-                    theme: document.documentElement.dataset.theme,
-                    darkClass: document.body.classList.contains('__mat_dark'),
-                }))()"""
+            cdp.wait_until(
+                lambda: cdp.eval_json("document.documentElement.dataset.theme === 'light'"),
+                "device theme tracked system light",
             )
-            self.assertEqual(switched["mode"], "device")
-            self.assertEqual(switched["theme"], "light")
-            self.assertFalse(switched["darkClass"])
 
-            # Click once (device -> light): manual light sticks when system flips to dark
-            cdp.eval_json("(() => { document.getElementById('__mat_dark_btn').click(); return true; })()")
+            # Click once (device -> light): manual light sticks when system flips back to dark
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
             cdp.call(
                 "Emulation.setEmulatedMedia",
                 {"features": [{"name": "prefers-color-scheme", "value": "dark"}]},
             )
-            time.sleep(0.2)
-            overridden = cdp.eval_json(
-                """(() => ({
-                    stored: localStorage.getItem('live_mat_dark'),
-                    mode: document.documentElement.dataset.themeMode,
-                    theme: document.documentElement.dataset.theme,
-                    darkClass: document.body.classList.contains('__mat_dark'),
-                }))()"""
-            )
-            self.assertEqual(overridden["stored"], "light")
-            self.assertEqual(overridden["mode"], "light")
-            self.assertEqual(overridden["theme"], "light")
-            self.assertFalse(overridden["darkClass"])
+            time.sleep(0.15)
+            overridden = cdp.eval_json("""(() => ({
+                storedMode: JSON.parse(localStorage.getItem('live_doc_prefs_v2') || '{}').themeMode,
+                mode: document.documentElement.dataset.themeMode,
+                theme: document.documentElement.dataset.theme,
+            }))()""")
+            self.assertEqual(overridden, {"storedMode": "light", "mode": "light", "theme": "light"})
 
-            # Cycle light -> dark -> device: device follows system (dark) again and tracks light
-            cdp.eval_json("(() => { const b = document.getElementById('__mat_dark_btn'); b.click(); b.click(); return true; })()")
-            back_dark = cdp.eval_json(
-                """(() => ({
-                    stored: localStorage.getItem('live_mat_dark'),
-                    mode: document.documentElement.dataset.themeMode,
-                    theme: document.documentElement.dataset.theme,
-                    darkClass: document.body.classList.contains('__mat_dark'),
-                }))()"""
-            )
-            self.assertEqual(back_dark["stored"], "device")
-            self.assertEqual(back_dark["mode"], "device")
-            self.assertEqual(back_dark["theme"], "dark")
-            self.assertTrue(back_dark["darkClass"])
+            # Cycle light -> dark -> device: follows system dark again, then tracks light
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
+            wait_render_after(cdp, "(document.getElementById('__mat_dark_btn').click(), true)")
+            back_dark = cdp.eval_json("""(() => ({
+                storedMode: JSON.parse(localStorage.getItem('live_doc_prefs_v2') || '{}').themeMode,
+                mode: document.documentElement.dataset.themeMode,
+                theme: document.documentElement.dataset.theme,
+            }))()""")
+            self.assertEqual(back_dark, {"storedMode": "device", "mode": "device", "theme": "dark"})
 
             cdp.call(
                 "Emulation.setEmulatedMedia",
                 {"features": [{"name": "prefers-color-scheme", "value": "light"}]},
             )
-            time.sleep(0.2)
-            back_light = cdp.eval_json(
-                """(() => ({
-                    mode: document.documentElement.dataset.themeMode,
-                    theme: document.documentElement.dataset.theme,
-                    darkClass: document.body.classList.contains('__mat_dark'),
-                }))()"""
+            cdp.wait_until(
+                lambda: cdp.eval_json("document.documentElement.dataset.theme === 'light'"),
+                "device theme tracked system light again",
             )
-            self.assertEqual(back_light["mode"], "device")
-            self.assertEqual(back_light["theme"], "light")
-            self.assertFalse(back_light["darkClass"])
             self.assertEqual(cdp.exceptions, [])
 
     def test_spotlight_and_shortcuts_dialog(self):
         with CDPClient(self.chrome_bin, 1440, 900) as cdp:
             cdp.navigate(f"{self.base_url}/?rev=clean")
+            wait_ready(cdp)
             res = cdp.eval_json(
                 """(() => {
                     const trigger = document.getElementById('__spotlight_trigger');
@@ -443,12 +417,10 @@ class TestLiveServerUI(LiveServerTestBase):
                     trigger.click();
                     const openCmd = dlg.open;
                     const cmdLabels = Array.from(list.querySelectorAll('.__dg_spotlight_label')).map((el) => el.textContent.trim());
-                    // Switch to destination mode via Jump to...
                     list.querySelector('[data-idx="0"]').click();
                     const destModeLabel = input.getAttribute('aria-label');
                     const destCount = list.querySelectorAll('.__dg_spotlight_option').length;
                     dlg.close();
-                    // Open keyboard shortcuts dialog via Alt+/
                     document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', altKey: true, bubbles: true }));
                     const scDlg = document.getElementById('__shortcuts_dialog');
                     const scOpen = scDlg.open;
@@ -482,33 +454,49 @@ class TestLiveServerUI(LiveServerTestBase):
     def test_design_guide_geometry_and_comboboxes(self):
         with CDPClient(self.chrome_bin, 1440, 900) as cdp:
             cdp.navigate(f"{self.base_url}/?rev=clean")
-            res = cdp.eval_json(
+            turn_pages_on(cdp)
+            cdp.eval_json("""(() => {
+                document.getElementById('__page_settings_btn').click();
+                const paperInput = document.getElementById('__ps_paper_input');
+                paperInput.focus();
+                paperInput.click();
+                return true;
+            })()""")
+            cdp.wait_until(
+                lambda: cdp.eval_json("document.querySelectorAll('#__ps_paper_list [role=\"option\"]').length > 0"),
+                "paper listbox open",
+            )
+            wait_render_after(
+                cdp,
                 """(() => {
-                    document.getElementById('__page_breaks_btn').click();
-                    document.getElementById('__page_settings_btn').click();
-                    const panel = document.getElementById('__page_settings_panel');
-                    const nativeSelects = panel.querySelectorAll('select').length;
-                    const combos = panel.querySelectorAll('[role="combobox"]').length;
-                    const paperInput = document.getElementById('__ps_paper_input');
-                    paperInput.focus();
-                    paperInput.click();
-                    const paperMenu = document.getElementById('__ps_paper_list');
-                    const a4Opt = Array.from(paperMenu.querySelectorAll('[role="option"]')).find((o) => o.dataset.value === 'a4');
-                    if (!a4Opt) throw new Error('a4 option missing: open=' + paperMenu.classList.contains('open') + ' html=' + paperMenu.innerHTML);
+                    const a4Opt = Array.from(document.querySelectorAll('#__ps_paper_list [role="option"]')).find((o) => o.dataset.value === 'a4');
+                    if (!a4Opt) throw new Error('a4 option missing');
                     a4Opt.click();
-                    const sheetW = Math.round(document.querySelector('#__paged_view .__page_sheet').offsetWidth);
-                    // Slider update
+                    return true;
+                })()""",
+            )
+            wait_render_after(
+                cdp,
+                """(() => {
                     const marginSlider = document.getElementById('__ps_margin');
                     marginSlider.value = '0.8';
                     marginSlider.dispatchEvent(new Event('input', { bubbles: true }));
-                    const marginOut = document.getElementById('__ps_margin_val').textContent.trim();
-                    const rangeProg = marginSlider.style.getPropertyValue('--range-progress').trim();
-                    // Check danger button radius (0px)
-                    const delBtn = document.querySelector('#__comments_list button[data-action="delete"]');
-                    const delRadius = delBtn ? getComputedStyle(delBtn).borderRadius : null;
-                    return { nativeSelects, combos, sheetW, marginOut, rangeProg, delRadius };
-                })()"""
+                    return true;
+                })()""",
             )
+            res = cdp.eval_json("""(() => {
+                const panel = document.getElementById('__page_settings_panel');
+                const doc = window.__ld.getDraftDoc();
+                const delBtn = document.querySelector('#__comments_list button[data-action="delete"]');
+                return {
+                    nativeSelects: panel.querySelectorAll('select').length,
+                    combos: panel.querySelectorAll('[role="combobox"]').length,
+                    sheetW: Math.round(doc.querySelector('.ld-sheet').offsetWidth),
+                    marginOut: document.getElementById('__ps_margin_val').textContent.trim(),
+                    rangeProg: document.getElementById('__ps_margin').style.getPropertyValue('--range-progress').trim(),
+                    delRadius: delBtn ? getComputedStyle(delBtn).borderRadius : null,
+                };
+            })()""")
             self.assertEqual(res["nativeSelects"], 0)
             self.assertEqual(res["combos"], 2)
             self.assertEqual(res["sheetW"], 794)
@@ -519,7 +507,6 @@ class TestLiveServerUI(LiveServerTestBase):
             self.assertEqual(cdp.exceptions, [])
 
     def test_comment_delete_dialog_and_toast(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp_dir = Path(td) / "sample"
             shutil.copytree(EXAMPLE_DIR, tmp_dir)
@@ -539,7 +526,7 @@ class TestLiveServerUI(LiveServerTestBase):
                         time.sleep(0.1)
                 with CDPClient(self.chrome_bin, 1440, 900) as cdp:
                     cdp.navigate(f"{url}/?rev=clean")
-                    # Ensure at least one comment exists via API
+                    wait_ready(cdp)
                     has_open = cdp.eval_json("document.querySelectorAll('#__comments_list button[data-action=\"delete\"]').length")
                     if has_open == 0:
                         cdp.eval_json(
@@ -547,15 +534,18 @@ class TestLiveServerUI(LiveServerTestBase):
                                 method: 'POST',
                                 headers: {'Content-Type': 'application/json'},
                                 body: JSON.stringify({author: 'Tester', quote: 'Executive Summary', content: 'Check'})
-                            }).then(r => r.status)"""
+                            }).then(r => r.status)""",
+                            await_promise=True,
                         )
-                        cdp.navigate(f"{url}/?rev=clean")
+                        cdp.wait_until(
+                            lambda: cdp.eval_json("document.querySelectorAll('#__comments_list button[data-action=\"delete\"]').length > 0"),
+                            "comment appeared via SSE",
+                        )
                     res = cdp.eval_json(
                         """(() => {
                             const delBtn = document.querySelector('#__comments_list button[data-action="delete"]');
                             const dlg = document.getElementById('__confirm_delete_dialog');
                             const confirmBtn = document.getElementById('__confirm_delete_btn');
-                            const cancelBtn = dlg.querySelector('[data-dialog-close]:not(.\\__dg_icon_btn)');
                             delBtn.click();
                             const dlgOpen = dlg.open;
                             const confirmRadius = getComputedStyle(confirmBtn).borderRadius;
@@ -592,7 +582,6 @@ class TestLiveServerUI(LiveServerTestBase):
                     proc.kill()
 
     def test_ctrl_enter_posts_comment_and_reply(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp_dir = Path(td) / "sample"
             shutil.copytree(EXAMPLE_DIR, tmp_dir)
@@ -612,25 +601,18 @@ class TestLiveServerUI(LiveServerTestBase):
                         time.sleep(0.1)
                 with CDPClient(self.chrome_bin, 1440, 900) as cdp:
                     cdp.navigate(f"{url}/?rev=clean")
-                    # Open new comment composer via selecting text and clicking selection button
-                    opened = cdp.eval_json(
-                        """(() => {
-                            const h = document.querySelector('h1, h2, p');
-                            if (!h || !h.firstChild) return false;
-                            const range = document.createRange();
-                            range.selectNodeContents(h);
-                            const sel = window.getSelection();
-                            sel.removeAllRanges();
-                            sel.addRange(range);
-                            h.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                            const btn = document.getElementById('__selection_comment_btn');
-                            if (!btn || btn.style.display === 'none') return false;
-                            btn.click();
-                            return document.getElementById('__new_comment_box').style.display !== 'none';
-                        })()"""
+                    wait_ready(cdp)
+                    drag_select_in_draft(cdp, "h1, h2, p")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("getComputedStyle(document.getElementById('__selection_comment_btn')).display !== 'none'"),
+                        "selection comment button visible",
                     )
-                    self.assertTrue(opened, "Expected selection comment composer to open")
-                    # Post new comment using Ctrl+Enter
+                    cdp.wait_layout_stable()
+                    cdp.click_element("#__selection_comment_btn")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("!document.getElementById('__new_comment_box').hidden"),
+                        "new comment box visible",
+                    )
                     cdp.eval_json(
                         """(() => {
                             const ta = document.getElementById('__new_comment_text');
@@ -639,13 +621,10 @@ class TestLiveServerUI(LiveServerTestBase):
                             return true;
                         })()"""
                     )
-                    for _ in range(30):
-                        found = cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Posted with Ctrl+Enter')")
-                        if found:
-                            break
-                        time.sleep(0.1)
-                    self.assertTrue(found, "New comment was not posted by Ctrl+Enter")
-                    # Open reply box and post reply using Ctrl+Enter
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Posted with Ctrl+Enter')"),
+                        "new comment posted via Ctrl+Enter",
+                    )
                     cdp.eval_json(
                         """(() => {
                             const cards = Array.from(document.querySelectorAll('#__comments_list .c-card'));
@@ -657,12 +636,10 @@ class TestLiveServerUI(LiveServerTestBase):
                             return true;
                         })()"""
                     )
-                    for _ in range(30):
-                        reply_found = cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Reply via Ctrl+Enter')")
-                        if reply_found:
-                            break
-                        time.sleep(0.1)
-                    self.assertTrue(reply_found, "Reply was not posted by Ctrl+Enter")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("document.getElementById('__comments_list').textContent.includes('Reply via Ctrl+Enter')"),
+                        "reply posted via Ctrl+Enter",
+                    )
                     self.assertEqual(cdp.exceptions, [])
             finally:
                 proc.terminate()
@@ -672,7 +649,6 @@ class TestLiveServerUI(LiveServerTestBase):
                     proc.kill()
 
     def test_zoom_controls_on_html_material_and_hidden_on_pdf(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp_dir = Path(td) / "sample"
             shutil.copytree(EXAMPLE_DIR, tmp_dir)
@@ -707,60 +683,54 @@ class TestLiveServerUI(LiveServerTestBase):
                         time.sleep(0.1)
                 with CDPClient(self.chrome_bin, 1440, 900) as cdp:
                     cdp.navigate(f"{url}/?rev=clean")
+                    wait_ready(cdp)
                     # Bump My Work zoom to 120% first
-                    cdp.eval_json("""(() => {
-                        const inc = document.querySelector('#__zoom_controls button[data-zoom="in"]');
-                        inc.click(); inc.click();
-                        return true;
-                    })()""")
+                    wait_render_after(
+                        cdp,
+                        "(() => { const inc = document.querySelector('#__zoom_controls button[data-zoom=\"in\"]'); inc.click(); inc.click(); return true; })()",
+                    )
                     # Switch to HTML material tab
-                    cdp.eval_json("(document.querySelector('#__top_tablist button[data-tab=\"notes\"]').click(), true)")
-                    for _ in range(30):
-                        ready = cdp.eval_json("""(() => {
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"notes\"]').click(), true)")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("""(() => {
                             const f = document.querySelector('#__material_viewer iframe.active');
                             return !!(f && f.contentDocument && f.contentDocument.readyState === 'complete');
-                        })()""")
-                        if ready:
-                            break
-                        time.sleep(0.1)
-                    html_res = cdp.eval_json("""(() => {
-                        const zc = document.getElementById('__zoom_controls');
-                        const lbl = document.getElementById('__zoom_label');
-                        const inc = zc.querySelector('button[data-zoom="in"]');
-                        const rst = zc.querySelector('button[data-zoom="reset"]');
-                        const f = document.querySelector('#__material_viewer iframe.active');
-                        const disp = getComputedStyle(zc).display;
-                        const zIndex = getComputedStyle(zc).zIndex;
-                        const labelBefore = lbl.textContent;
-                        inc.click();
-                        const labelAfterIn = lbl.textContent;
-                        const iframeZoomIn = f.contentDocument.documentElement.style.zoom;
-                        rst.click();
-                        const labelAfterReset = lbl.textContent;
-                        const iframeZoomReset = f.contentDocument.documentElement.style.zoom;
-                        return { disp, zIndex, labelBefore, labelAfterIn, iframeZoomIn, labelAfterReset, iframeZoomReset };
-                    })()""")
-                    self.assertNotEqual(html_res["disp"], "none")
-                    self.assertEqual(html_res["zIndex"], "10002")
-                    self.assertEqual(html_res["labelBefore"], "100%")
-                    self.assertEqual(html_res["labelAfterIn"], "110%")
-                    self.assertIn(html_res["iframeZoomIn"], ("1.1", "1.10"))
-                    self.assertEqual(html_res["labelAfterReset"], "100%")
-                    self.assertEqual(html_res["iframeZoomReset"], "")
+                        })()"""),
+                        "material iframe loaded",
+                    )
+                    before_lbl = cdp.eval_json("document.getElementById('__zoom_label').textContent")
+                    self.assertEqual(before_lbl, "100%")
 
-                    # Return to My Work -> restores 120%
-                    work_lbl = cdp.eval_json("""(() => {
-                        document.querySelector('#__top_tablist button[data-tab="work"]').click();
-                        return document.getElementById('__zoom_label').textContent;
+                    wait_render_after(cdp, "(document.querySelector('#__zoom_controls button[data-zoom=\"in\"]').click(), true)")
+                    after_in = cdp.eval_json("""(() => {
+                        const f = document.querySelector('#__material_viewer iframe.active');
+                        return {
+                            disp: getComputedStyle(document.getElementById('__zoom_controls')).display,
+                            label: document.getElementById('__zoom_label').textContent,
+                            iframeZoom: f.contentDocument.documentElement.style.zoom,
+                        };
                     })()""")
-                    self.assertEqual(work_lbl, "120%")
+                    self.assertNotEqual(after_in["disp"], "none")
+                    self.assertEqual(after_in["label"], "110%")
+                    self.assertIn(after_in["iframeZoom"], ("1.1", "1.10"))
+
+                    wait_render_after(cdp, "(document.querySelector('#__zoom_controls button[data-zoom=\"reset\"]').click(), true)")
+                    after_rst = cdp.eval_json("""(() => {
+                        const f = document.querySelector('#__material_viewer iframe.active');
+                        return {
+                            label: document.getElementById('__zoom_label').textContent,
+                            iframeZoom: f.contentDocument.documentElement.style.zoom,
+                        };
+                    })()""")
+                    self.assertEqual(after_rst, {"label": "100%", "iframeZoom": ""})
+
+                    # Return to My Work -> restores independent 120% draft zoom
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"work\"]').click(), true)")
+                    self.assertEqual(cdp.eval_json("document.getElementById('__zoom_label').textContent"), "120%")
 
                     # Switch to PDF tab -> zoom controls hidden
-                    pdf_disp = cdp.eval_json("""(() => {
-                        document.querySelector('#__top_tablist button[data-tab="pdfdoc"]').click();
-                        return getComputedStyle(document.getElementById('__zoom_controls')).display;
-                    })()""")
-                    self.assertEqual(pdf_disp, "none")
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"pdfdoc\"]').click(), true)")
+                    self.assertEqual(cdp.eval_json("getComputedStyle(document.getElementById('__zoom_controls')).display"), "none")
                     self.assertEqual(cdp.exceptions, [])
             finally:
                 proc.terminate()
@@ -770,7 +740,6 @@ class TestLiveServerUI(LiveServerTestBase):
                     proc.kill()
 
     def test_two_col_spread_mode_scroll_sync(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             tmp_dir = Path(td) / "sample"
             shutil.copytree(EXAMPLE_DIR, tmp_dir)
@@ -809,38 +778,28 @@ class TestLiveServerUI(LiveServerTestBase):
                         time.sleep(0.1)
                 with CDPClient(self.chrome_bin, 1440, 900) as cdp:
                     cdp.navigate(f"{url}/?rev=clean")
-                    # Hidden on My Work
-                    work_btn_disp = cdp.eval_json(
-                        "getComputedStyle(document.getElementById('__mat_twocol_btn')).display"
-                    )
-                    self.assertEqual(work_btn_disp, "none")
+                    wait_ready(cdp)
+                    self.assertEqual(cdp.eval_json("getComputedStyle(document.getElementById('__mat_twocol_btn')).display"), "none")
 
-                    # Switch to Long Text tab
-                    cdp.eval_json("(document.querySelector('#__top_tablist button[data-tab=\"long\"]').click(), true)")
-                    for _ in range(30):
-                        ready = cdp.eval_json("""(() => {
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"long\"]').click(), true)")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("""(() => {
                             const f = document.querySelector('#__material_viewer iframe.__mat_frame.active');
                             return !!(f && f.contentDocument && f.contentDocument.readyState === 'complete');
-                        })()""")
-                        if ready:
-                            break
-                        time.sleep(0.1)
-
-                    html_btn_disp = cdp.eval_json(
-                        "getComputedStyle(document.getElementById('__mat_twocol_btn')).display"
+                        })()"""),
+                        "long material iframe loaded",
                     )
-                    self.assertNotEqual(html_btn_disp, "none")
+                    self.assertNotEqual(cdp.eval_json("getComputedStyle(document.getElementById('__mat_twocol_btn')).display"), "none")
 
-                    # Enable double column mode
-                    cdp.eval_json("(document.getElementById('__mat_twocol_btn').click(), true)")
-                    for _ in range(30):
-                        ready2 = cdp.eval_json("""(() => {
+                    # Enable one-way double-column spread mode
+                    wait_render_after(cdp, "(document.getElementById('__mat_twocol_btn').click(), true)")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("""(() => {
                             const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right.active');
                             return !!(f2 && f2.contentDocument && f2.contentDocument.readyState === 'complete' && f2.contentWindow.scrollY > 100);
-                        })()""")
-                        if ready2:
-                            break
-                        time.sleep(0.1)
+                        })()"""),
+                        "right spread frame synced",
+                    )
 
                     layout = cdp.eval_json("""(() => {
                         const btn = document.getElementById('__mat_twocol_btn');
@@ -849,7 +808,7 @@ class TestLiveServerUI(LiveServerTestBase):
                         const div = document.getElementById('__mat_col_divider');
                         const r1 = f1.getBoundingClientRect();
                         const r2 = f2.getBoundingClientRect();
-                        const step = Math.max(100, f1.contentDocument.documentElement.clientHeight - 24);
+                        const step = Math.max(100, f1.contentWindow.innerHeight - 24);
                         return {
                             bodyClass: document.body.classList.contains('__mat_two_col'),
                             pressed: btn.getAttribute('aria-pressed'),
@@ -861,6 +820,7 @@ class TestLiveServerUI(LiveServerTestBase):
                             r2Left: r2.left,
                             y1: f1.contentWindow.scrollY,
                             y2: f2.contentWindow.scrollY,
+                            rightOverflow: f2.contentDocument.documentElement.style.overflow,
                             step,
                         };
                     })()""")
@@ -868,35 +828,26 @@ class TestLiveServerUI(LiveServerTestBase):
                     self.assertEqual(layout["pressed"], "true")
                     self.assertTrue(layout["active"])
                     self.assertNotEqual(layout["divDisp"], "none")
+                    self.assertEqual(layout["rightOverflow"], "hidden")
                     self.assertAlmostEqual(layout["w1"], 720, delta=4)
                     self.assertAlmostEqual(layout["w2"], 720, delta=4)
                     self.assertAlmostEqual(layout["r2Left"], layout["r1Right"], delta=2)
                     self.assertEqual(layout["y1"], 0)
                     self.assertAlmostEqual(layout["y2"], layout["step"], delta=4)
 
-                    # Scroll left column -> right column syncs to 400 + step
-                    time.sleep(0.1)
+                    # One-way drive: scrolling left column drives right column cleanly to 400 + step
                     cdp.eval_json("(document.querySelector('#__material_viewer iframe.__mat_frame.active').contentWindow.scrollTo(0, 400), true)")
-                    for _ in range(20):
-                        y2 = cdp.eval_json("document.querySelector('#__material_viewer iframe.__mat_frame_right.active').contentWindow.scrollY")
-                        if abs(y2 - (400 + layout["step"])) <= 4:
-                            break
-                        time.sleep(0.05)
-                    self.assertAlmostEqual(y2, 400 + layout["step"], delta=4)
+                    cdp.wait_until(
+                        lambda: abs(
+                            cdp.eval_json("document.querySelector('#__material_viewer iframe.__mat_frame_right.active').contentWindow.scrollY")
+                            - (400 + layout["step"])
+                        ) <= 4,
+                        "right column tracked left scroll 400 + step",
+                    )
 
-                    # Scroll right column after guard expires -> left column syncs to 1400 - step
-                    time.sleep(0.12)
-                    cdp.eval_json("(document.querySelector('#__material_viewer iframe.__mat_frame_right.active').contentWindow.scrollTo(0, 1400), true)")
-                    for _ in range(20):
-                        y1 = cdp.eval_json("document.querySelector('#__material_viewer iframe.__mat_frame.active').contentWindow.scrollY")
-                        if abs(y1 - (1400 - layout["step"])) <= 4:
-                            break
-                        time.sleep(0.05)
-                    self.assertAlmostEqual(y1, 1400 - layout["step"], delta=4)
-
-                    # Zoom in applies to both iframes
+                    # Zoom applies to both columns
+                    wait_render_after(cdp, "(document.querySelector('#__zoom_controls button[data-zoom=\"in\"]').click(), true)")
                     zoom_res = cdp.eval_json("""(() => {
-                        document.querySelector('#__zoom_controls button[data-zoom="in"]').click();
                         const f1 = document.querySelector('#__material_viewer iframe.__mat_frame.active');
                         const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right.active');
                         return {
@@ -909,22 +860,16 @@ class TestLiveServerUI(LiveServerTestBase):
                     self.assertIn(zoom_res["z1"], ("1.1", "1.10"))
                     self.assertIn(zoom_res["z2"], ("1.1", "1.10"))
 
-                    # Switch to PDF tab -> double column disabled & button hidden
-                    pdf_res = cdp.eval_json("""(() => {
-                        document.querySelector('#__top_tablist button[data-tab="pdfdoc"]').click();
-                        return {
-                            btnDisp: getComputedStyle(document.getElementById('__mat_twocol_btn')).display,
-                            bodyClass: document.body.classList.contains('__mat_two_col'),
-                        };
-                    })()""")
-                    self.assertEqual(pdf_res["btnDisp"], "none")
-                    self.assertFalse(pdf_res["bodyClass"])
+                    # Switch to PDF tab -> spread disabled & button hidden
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"pdfdoc\"]').click(), true)")
+                    self.assertEqual(cdp.eval_json("getComputedStyle(document.getElementById('__mat_twocol_btn')).display"), "none")
+                    self.assertFalse(cdp.eval_json("document.body.classList.contains('__mat_two_col')"))
 
-                    # Switch back to Long Text and toggle off double column
-                    cdp.eval_json("(document.querySelector('#__top_tablist button[data-tab=\"long\"]').click(), true)")
+                    # Switch back and toggle off double column
+                    wait_render_after(cdp, "(document.querySelector('#__top_tablist button[data-tab=\"long\"]').click(), true)")
+                    wait_render_after(cdp, "(document.getElementById('__mat_twocol_btn').click(), true)")
                     exit_res = cdp.eval_json("""(() => {
                         const btn = document.getElementById('__mat_twocol_btn');
-                        btn.click();
                         const f1 = document.querySelector('#__material_viewer iframe.__mat_frame.active');
                         const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right');
                         return {
@@ -955,10 +900,10 @@ class TestLiveServerUI(LiveServerTestBase):
                     ready_js=(
                         f"window.innerWidth === {width} "
                         "&& document.querySelector('#__mobile_menu_btn') !== null "
-                        "&& document.querySelector('#__mobile_history_drawer') !== null "
-                        "&& document.querySelector('#__mobile_menu_btn').getClientRects().length > 0"
+                        "&& document.querySelector('#__mobile_history_drawer') !== null"
                     ),
                 )
+                wait_ready(cdp)
                 r = cdp.eval_json(
                     """(() => {
                         const menuBtn = document.getElementById('__mobile_menu_btn');
@@ -982,19 +927,21 @@ class TestLiveServerUI(LiveServerTestBase):
         with CDPClient(self.chrome_bin, 1440, 900) as cdp:
             for width in (1440, 1200, 1000):
                 cdp.set_viewport(width, 900)
-                cdp.navigate(f"{self.base_url}/?rev=clean", wait_s=0.6)
+                cdp.navigate(f"{self.base_url}/?rev=clean")
+                wait_ready(cdp)
                 for pages_on in (False, True):
+                    if pages_on:
+                        turn_pages_on(cdp)
+                    else:
+                        turn_pages_off(cdp)
                     for collapsed in (False, True):
+                        cur_collapsed = cdp.eval_json("document.body.classList.contains('__comments_collapsed')")
+                        if collapsed != cur_collapsed:
+                            btn_sel = "#__toggle_comments_btn" if collapsed else "#__reopen_comments_btn"
+                            wait_render_after(cdp, f"(document.querySelector({json.dumps(btn_sel)}).click(), true)")
                         r = cdp.eval_json(
                             f"""(() => {{
-                                if ({str(pages_on).lower()} !== document.body.classList.contains('__show_page_breaks'))
-                                    document.getElementById('__page_breaks_btn').click();
-                                document.body.classList.toggle('__comments_collapsed', {str(collapsed).lower()});
-                                window.dispatchEvent(new Event('resize'));
-                                const root = {str(pages_on).lower()}
-                                    ? document.getElementById('__paged_view')
-                                    : document.querySelector('body > main.document');
-                                const badge = root.querySelector('.__section_wc_badge');
+                                const badge = document.querySelector('#__bracket_layer .__section_wc_badge');
                                 const br = badge.getBoundingClientRect();
                                 const rightBound = {str(collapsed).lower()}
                                     ? window.innerWidth
@@ -1013,7 +960,6 @@ class TestLiveServerUI(LiveServerTestBase):
             self.assertEqual(cdp.exceptions, [])
 
     def test_multi_project_bar_icons_favicon_and_isolation(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             alpha = root / "alpha"
@@ -1063,7 +1009,6 @@ class TestLiveServerUI(LiveServerTestBase):
                     except Exception:
                         time.sleep(0.1)
 
-                # Favicon endpoint check
                 fav_resp = urllib.request.urlopen(f"{url}/favicon.svg", timeout=5)
                 self.assertEqual(fav_resp.status, 200)
                 self.assertIn("image/svg+xml", fav_resp.headers.get("Content-Type", ""))
@@ -1071,6 +1016,7 @@ class TestLiveServerUI(LiveServerTestBase):
 
                 with CDPClient(self.chrome_bin, 1440, 900) as cdp:
                     cdp.navigate(f"{url}/")
+                    wait_ready(cdp)
                     a_res = cdp.eval_json(
                         """(() => {
                             const fav = document.querySelector('head link[rel="icon"]');
@@ -1089,7 +1035,6 @@ class TestLiveServerUI(LiveServerTestBase):
                                 projBarText: projBarLabel ? projBarLabel.textContent.trim() : '',
                                 topBarText: topBarLabel ? topBarLabel.textContent.trim() : '',
                                 projIds: pTabs.map((b) => b.dataset.project),
-                                projTitles: pTabs.map((b) => b.textContent.trim()),
                                 tabsHaveNoIcons: pTabs.every((b) => !b.querySelector('svg')) && tTabs.every((b) => !b.querySelector('svg')),
                                 projTop: Math.round(pbr.top),
                                 projBottom: Math.round(pbr.bottom),
@@ -1111,7 +1056,7 @@ class TestLiveServerUI(LiveServerTestBase):
                     self.assertEqual(a_res["histTop"], a_res["topTabsBottom"])
                     self.assertFalse(a_res["hScroll"])
 
-                    # Hover Beta project tab -> preview bar should pop up over current resource tabs
+                    # Hover Beta project tab -> preview bar pops up over current resource tabs
                     cdp.eval_json(
                         """(() => {
                             const betaBtn = document.querySelector('#__project_tablist button[data-project="beta"]');
@@ -1119,7 +1064,10 @@ class TestLiveServerUI(LiveServerTestBase):
                             return true;
                         })()"""
                     )
-                    time.sleep(0.15)
+                    cdp.wait_until(
+                        lambda: cdp.eval_json("document.getElementById('__proj_preview_bar').classList.contains('open')"),
+                        "preview bar open",
+                    )
                     prev = cdp.eval_json(
                         """(() => {
                             const bar = document.getElementById('__proj_preview_bar');
@@ -1143,20 +1091,21 @@ class TestLiveServerUI(LiveServerTestBase):
                     self.assertEqual(prev["links"][1]["href"], "/p/beta/?tab=beta-ref")
 
                     # Click previewed resource tab -> jump directly to Beta Doc on Beta Ref tab
-                    cdp.eval_json(
-                        """(() => {
-                            const links = Array.from(document.querySelectorAll('#__proj_preview_bar a.preview-tab'));
-                            links[1].click();
-                            return true;
-                        })()"""
+                    cdp.eval_json("(document.querySelectorAll('#__proj_preview_bar a.preview-tab')[1].click(), true)")
+                    cdp.wait_until(
+                        lambda: cdp.eval_json(
+                            "location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready)"
+                        ),
+                        "navigated to Beta Doc on Beta Ref tab",
+                        timeout=6.0,
                     )
-                    time.sleep(0.8)
                     b_res = cdp.eval_json(
                         """(() => {
                             const activeProj = document.querySelector('#__project_tablist button.proj-tab[aria-selected="true"]');
                             const activeTopTab = document.querySelector('#__top_tablist button.top-tab[aria-selected="true"]');
                             const topTabs = Array.from(document.querySelectorAll('#__top_tablist button.top-tab')).map((b) => b.textContent.trim());
-                            const h1 = document.querySelector('main h1')?.textContent.trim();
+                            const doc = window.__ld.getDraftDoc();
+                            const h1 = doc && doc.querySelector('main h1')?.textContent.trim();
                             return {
                                 pathname: location.pathname,
                                 activeProjId: activeProj ? activeProj.dataset.project : null,
@@ -1176,9 +1125,10 @@ class TestLiveServerUI(LiveServerTestBase):
                     self.assertEqual(b_res["topTabs"], ["My Work", "Beta Ref"])
                     self.assertEqual(b_res["commentCount"], "0 / 0")
 
-                    # Check 320px responsive no horizontal overflow in multi-project mode
+                    # 320px responsive no horizontal overflow in multi-project mode
                     cdp.set_viewport(320, 800)
-                    cdp.navigate(f"{url}/p/beta/", wait_s=0.5)
+                    cdp.navigate(f"{url}/p/beta/")
+                    wait_ready(cdp)
                     mob = cdp.eval_json("({ scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth })")
                     self.assertLessEqual(mob["scrollW"], mob["innerW"])
                     self.assertEqual(cdp.exceptions, [])

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-theme-mode="device">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Document Preview</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/__ui/shell.css">
+</head>
+<body>
+  <!-- Lucide icons; ISC license in LUCIDE-LICENSE.txt. -->
+  <svg class="__dg_sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="__lucide-search" viewBox="0 0 24 24">
+        <path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle>
+      </symbol>
+      <symbol id="__lucide-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4"></circle>
+        <path d="M12 2v2"></path><path d="M12 20v2"></path>
+        <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+        <path d="M2 12h2"></path><path d="M20 12h2"></path>
+        <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+      </symbol>
+      <symbol id="__lucide-moon" viewBox="0 0 24 24">
+        <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path>
+      </symbol>
+      <symbol id="__lucide-monitor" viewBox="0 0 24 24">
+        <rect width="20" height="14" x="2" y="3" rx="2"></rect>
+        <line x1="8" x2="16" y1="21" y2="21"></line>
+        <line x1="12" x2="12" y1="17" y2="21"></line>
+      </symbol>
+      <symbol id="__lucide-columns-2" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+        <path d="M12 3v18"></path>
+      </symbol>
+      <symbol id="__lucide-menu" viewBox="0 0 24 24">
+        <path d="M4 5h16"></path><path d="M4 12h16"></path><path d="M4 19h16"></path>
+      </symbol>
+      <symbol id="__lucide-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>
+      </symbol>
+      <symbol id="__lucide-chevron-down" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6"></path>
+      </symbol>
+      <symbol id="__lucide-chevron-left" viewBox="0 0 24 24">
+        <path d="m15 18-6-6 6-6"></path>
+      </symbol>
+      <symbol id="__lucide-chevron-right" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6"></path>
+      </symbol>
+      <symbol id="__lucide-plus" viewBox="0 0 24 24">
+        <path d="M5 12h14"></path><path d="M12 5v14"></path>
+      </symbol>
+      <symbol id="__lucide-minus" viewBox="0 0 24 24">
+        <path d="M5 12h14"></path>
+      </symbol>
+      <symbol id="__lucide-check" viewBox="0 0 24 24">
+        <path d="M20 6 9 17l-5-5"></path>
+      </symbol>
+      <symbol id="__lucide-octagon-x" viewBox="0 0 24 24">
+        <path d="m15 9-6 6"></path>
+        <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"></path>
+        <path d="m9 9 6 6"></path>
+      </symbol>
+      <symbol id="__lucide-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path>
+      </symbol>
+      <symbol id="__lucide-loader-circle" viewBox="0 0 24 24">
+        <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
+      </symbol>
+      <symbol id="__lucide-settings" viewBox="0 0 24 24">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+        <circle cx="12" cy="12" r="3"></circle>
+      </symbol>
+      <symbol id="__lucide-history" viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+        <path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path>
+      </symbol>
+      <symbol id="__lucide-message-square" viewBox="0 0 24 24">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+      </symbol>
+      <symbol id="__lucide-panel-left-close" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path><path d="m16 15-3-3 3-3"></path>
+      </symbol>
+      <symbol id="__lucide-panel-right-close" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M15 3v18"></path><path d="m8 9 3 3-3 3"></path>
+      </symbol>
+      <symbol id="__lucide-download" viewBox="0 0 24 24">
+        <path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path>
+      </symbol>
+      <symbol id="__lucide-git-branch" viewBox="0 0 24 24">
+        <line x1="6" x2="6" y1="3" y2="15"></line><circle cx="18" cy="6" r="3"></circle>
+        <circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path>
+      </symbol>
+    </defs>
+  </svg>
+
+  <div id="__shell_root">
+    <nav id="__project_bar" aria-label="Projects" hidden>
+      <span id="__proj_bar_label" class="__bar_label">Assignments</span>
+      <div id="__project_tablist" role="tablist" aria-label="Projects"></div>
+      <div id="__proj_utilities_slot"></div>
+    </nav>
+
+    <nav id="__proj_preview_bar" aria-hidden="true" aria-label="Project resource preview">
+      <span id="__proj_preview_label"></span>
+      <div id="__proj_preview_list"></div>
+    </nav>
+
+    <header id="__top_tabs">
+      <button type="button" id="__mobile_menu_btn" class="__dg_icon_btn" aria-label="Open edit history" aria-expanded="false" aria-controls="__mobile_history_drawer" data-dg-tooltip="Open edit history">
+        <svg class="__dg_icon __dg_icon-18" aria-hidden="true" focusable="false"><use href="#__lucide-menu"></use></svg>
+      </button>
+      <span id="__top_bar_label" class="__bar_label">Files</span>
+      <div id="__top_tablist" role="tablist" aria-label="Project views">
+        <button type="button" class="top-tab active" role="tab" aria-selected="true" tabindex="0" data-tab="work">My Work</button>
+      </div>
+      <div id="__top_utilities_slot">
+        <div id="__page_utilities">
+          <button type="button" id="__spotlight_trigger" aria-label="Open search and commands" aria-keyshortcuts="Control+K Meta+K Control+Space" data-dg-tooltip="Open search and commands">
+            <svg class="__dg_icon __dg_icon-15" aria-hidden="true" focusable="false"><use href="#__lucide-search"></use></svg>
+          </button>
+          <button type="button" id="__mat_dark_btn" data-theme-mode="device" aria-label="Theme: Device (click for Light)" data-dg-tooltip="Theme: Device (click for Light)">
+            <svg class="__dg_icon __dg_icon-17" aria-hidden="true" focusable="false"><use href="#__lucide-monitor"></use></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="__body_row">
+      <aside id="__history_sidebar" aria-label="Edit history panel">
+        <div id="__history_header">
+          <h3>Edit History</h3>
+          <button type="button" id="__toggle_history_btn" class="__dg_icon_btn" aria-label="Hide edit history" data-dg-tooltip="Hide edit history">
+            <svg class="__dg_icon" aria-hidden="true" focusable="false"><use href="#__lucide-panel-left-close"></use></svg>
+          </button>
+        </div>
+        <div id="__diff_nav">
+          <button type="button" id="__diff_prev" aria-label="Previous edit" data-dg-tooltip="Previous edit">
+            <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-chevron-left"></use></svg>
+          </button>
+          <span id="__diff_nav_label">1 / 1</span>
+          <button type="button" id="__diff_next" aria-label="Next edit" data-dg-tooltip="Next edit">
+            <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-chevron-right"></use></svg>
+          </button>
+        </div>
+        <nav id="__history_nav" aria-label="Edit history">
+          <ul id="__hist_list" class="__hist_list"></ul>
+        </nav>
+      </aside>
+
+      <main id="__workspace" tabindex="-1">
+        <button type="button" id="__reopen_history_btn" aria-label="Show edit history">
+          <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-history"></use></svg>
+          <span>History</span>
+        </button>
+
+        <div id="__doc_controls_rail">
+          <div id="__zoom_controls" role="group" aria-label="Document zoom">
+            <button type="button" data-zoom="out" aria-label="Zoom out" data-dg-tooltip="Zoom out">
+              <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-minus"></use></svg>
+            </button>
+            <button type="button" data-zoom="reset" id="__zoom_label" aria-label="Reset zoom" data-dg-tooltip="Reset zoom">100%</button>
+            <button type="button" data-zoom="in" aria-label="Zoom in" data-dg-tooltip="Zoom in">
+              <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-plus"></use></svg>
+            </button>
+            <span class="__zoom_pipe __mat_only_ctrl" aria-hidden="true"></span>
+            <button type="button" id="__mat_twocol_btn" class="__mat_only_ctrl" aria-pressed="false" aria-label="Double column view" data-dg-tooltip="Double column view">
+              <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-columns-2"></use></svg>
+            </button>
+          </div>
+
+          <div id="__page_breaks_controls" role="group" aria-label="Page preview controls">
+            <button type="button" id="__page_breaks_btn" aria-pressed="false">Pages: Off</button>
+            <span class="__page_breaks_pipe" aria-hidden="true"></span>
+            <button type="button" id="__page_settings_btn" aria-label="Page layout settings" aria-expanded="false" aria-controls="__page_settings_panel" data-dg-tooltip="Page layout settings">
+              <svg class="__dg_icon __dg_icon-15" aria-hidden="true" focusable="false"><use href="#__lucide-settings"></use></svg>
+            </button>
+          </div>
+
+          <div id="__export_controls" role="group" aria-label="Export options">
+            <span class="__export_label">Export</span>
+            <div class="__export_row">
+              <button type="button" id="__export_pdf_btn" data-dg-tooltip="Export clean PDF">PDF</button>
+              <span class="__export_pipe" aria-hidden="true"></span>
+              <button type="button" id="__export_git_btn" data-dg-tooltip="Export Git history (.zip)">Git</button>
+            </div>
+          </div>
+
+          <button type="button" id="__reopen_comments_btn" aria-label="Show comments">
+            <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-message-square"></use></svg>
+            <span>Comments</span>
+          </button>
+        </div>
+
+        <div id="__page_settings_panel" role="dialog" aria-label="Page layout settings">
+          <div class="__ps_header">
+            <span class="__ps_title">Page Layout</span>
+            <button type="button" class="__dg_btn __dg_btn-compact __dg_btn-quiet" id="__ps_reset_btn">Reset</button>
+          </div>
+          <div class="__ps_row">
+            <label class="__dg_label" for="__ps_paper_input">Paper</label>
+            <div class="__dg_combo" data-dg-combo="paper">
+              <div class="__dg_combo_field">
+                <input type="text" id="__ps_paper_input" class="__dg_combo_input" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="__ps_paper_list" autocomplete="off">
+                <svg class="__dg_icon __dg_combo_chevron" aria-hidden="true" focusable="false"><use href="#__lucide-chevron-down"></use></svg>
+              </div>
+              <ul id="__ps_paper_list" class="__dg_combo_menu" role="listbox" aria-label="Paper size"></ul>
+              <input type="hidden" id="__ps_paper" value="letter">
+            </div>
+          </div>
+          <div class="__ps_row">
+            <label class="__dg_label" for="__ps_font_input">Font</label>
+            <div class="__dg_combo" data-dg-combo="font">
+              <div class="__dg_combo_field">
+                <input type="text" id="__ps_font_input" class="__dg_combo_input" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="__ps_font_list" autocomplete="off">
+                <svg class="__dg_icon __dg_combo_chevron" aria-hidden="true" focusable="false"><use href="#__lucide-chevron-down"></use></svg>
+              </div>
+              <ul id="__ps_font_list" class="__dg_combo_menu" role="listbox" aria-label="Font family"></ul>
+              <input type="hidden" id="__ps_font" value="default">
+            </div>
+          </div>
+          <div class="__ps_row">
+            <div class="__ps_label_row">
+              <label class="__dg_label" for="__ps_size">Font size</label>
+              <output class="__ps_val" id="__ps_size_val" for="__ps_size">Default</output>
+            </div>
+            <input type="range" class="__dg_range" id="__ps_size" min="8.5" max="15" step="0.5" value="12">
+          </div>
+          <div class="__ps_row">
+            <div class="__ps_label_row">
+              <label class="__dg_label" for="__ps_line">Line height</label>
+              <output class="__ps_val" id="__ps_line_val" for="__ps_line">Default</output>
+            </div>
+            <input type="range" class="__dg_range" id="__ps_line" min="1.0" max="2.2" step="0.05" value="1.6">
+          </div>
+          <div class="__ps_row">
+            <div class="__ps_label_row">
+              <label class="__dg_label" for="__ps_margin">Margins</label>
+              <output class="__ps_val" id="__ps_margin_val" for="__ps_margin">1.00 in</output>
+            </div>
+            <input type="range" class="__dg_range" id="__ps_margin" min="0.4" max="1.5" step="0.05" value="1.0">
+          </div>
+          <div id="__dg_combo_live" class="__dg_sr_only" aria-live="polite" aria-atomic="true"></div>
+        </div>
+
+        <div id="__doc_scroll">
+          <div id="__doc_stage">
+            <div id="__zoom_box">
+              <div id="__zoom_surface">
+                <iframe id="__draft_frame" title="Document" scrolling="no"></iframe>
+              </div>
+            </div>
+            <div id="__bracket_layer" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div id="__wc_hud" aria-live="polite"></div>
+      </main>
+
+      <aside id="__comments_sidebar" aria-label="Comments panel">
+        <div id="__comments_header">
+          <div id="__comments_header_top">
+            <div id="__comments_header_left">
+              <button type="button" id="__toggle_comments_btn" class="__dg_icon_btn" aria-label="Hide comments" data-dg-tooltip="Hide comments">
+                <svg class="__dg_icon" aria-hidden="true" focusable="false"><use href="#__lucide-panel-right-close"></use></svg>
+              </button>
+              <h3>Comments</h3>
+            </div>
+            <span id="__comments_count" class="__dg_badge __dg_badge-nominal">0 / 0</span>
+          </div>
+          <div id="__comments_filters" role="tablist" aria-label="Filter comments">
+            <button type="button" role="tab" data-filter="open" aria-selected="true" tabindex="0" class="active">Open</button>
+            <button type="button" role="tab" data-filter="resolved" aria-selected="false" tabindex="-1">Resolved</button>
+            <button type="button" role="tab" data-filter="all" aria-selected="false" tabindex="-1">All</button>
+          </div>
+          <div id="__new_comment_box" hidden>
+            <div id="__new_comment_quote" class="c-quote" hidden></div>
+            <div class="__dg_field">
+              <label class="__dg_label" for="__new_comment_author">Author</label>
+              <input type="text" id="__new_comment_author" class="__dg_input" value="Author">
+            </div>
+            <div class="__dg_field">
+              <label class="__dg_label" for="__new_comment_text">Comment</label>
+              <textarea id="__new_comment_text" class="__dg_textarea" rows="3" aria-describedby="__new_comment_error"></textarea>
+              <div id="__new_comment_error" class="__dg_input_error" role="alert" hidden>Enter a comment</div>
+            </div>
+            <div class="c-form-btns">
+              <button type="button" id="__new_comment_cancel" class="__dg_btn __dg_btn-compact __dg_btn-secondary">Cancel</button>
+              <button type="button" id="__new_comment_submit" class="__dg_btn __dg_btn-compact __dg_btn-primary">Post</button>
+            </div>
+          </div>
+        </div>
+        <div id="__comments_list"></div>
+      </aside>
+    </div>
+
+    <div id="__material_viewer" hidden>
+      <div id="__mat_col_divider" aria-hidden="true"></div>
+    </div>
+
+    <dialog id="__spotlight_dialog" class="__dg_dialog __dg_spotlight" aria-label="Search and commands">
+      <div class="__dg_spotlight_field">
+        <svg class="__dg_icon __dg_spotlight_search_icon" aria-hidden="true" focusable="false"><use href="#__lucide-search"></use></svg>
+        <input type="search" id="__spotlight_input" class="__dg_spotlight_input" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="__spotlight_results" aria-label="Search and commands" placeholder="Search commands..." autocomplete="off">
+      </div>
+      <ul id="__spotlight_results" class="__dg_spotlight_results" role="listbox" aria-label="Commands"></ul>
+    </dialog>
+
+    <dialog id="__shortcuts_dialog" class="__dg_dialog __dg_modal __dg_shortcuts_modal" aria-labelledby="__shortcuts_title">
+      <div class="__dg_modal_header">
+        <h2 id="__shortcuts_title" class="__dg_modal_title">Keyboard shortcuts</h2>
+        <button type="button" class="__dg_icon_btn" data-dialog-close aria-label="Close" data-dg-tooltip="Close">
+          <svg class="__dg_icon" aria-hidden="true" focusable="false"><use href="#__lucide-x"></use></svg>
+        </button>
+      </div>
+      <div class="__dg_modal_body">
+        <dl id="__shortcuts_list" class="__dg_shortcut_list"></dl>
+      </div>
+    </dialog>
+
+    <dialog id="__confirm_delete_dialog" class="__dg_dialog __dg_modal" aria-labelledby="__confirm_delete_title" aria-describedby="__confirm_delete_desc">
+      <div class="__dg_modal_header">
+        <h2 id="__confirm_delete_title" class="__dg_modal_title">Delete comment</h2>
+        <button type="button" class="__dg_icon_btn" data-dialog-close aria-label="Close" data-dg-tooltip="Close">
+          <svg class="__dg_icon" aria-hidden="true" focusable="false"><use href="#__lucide-x"></use></svg>
+        </button>
+      </div>
+      <p id="__confirm_delete_desc" class="__dg_modal_body">This comment and all of its replies will be permanently removed from comments.json.</p>
+      <div class="__dg_modal_footer">
+        <button type="button" class="__dg_btn __dg_btn-secondary" data-dialog-close>Cancel</button>
+        <button type="button" id="__confirm_delete_btn" class="__dg_btn __dg_btn-danger">Delete</button>
+      </div>
+    </dialog>
+
+    <dialog id="__dg_toast_history" class="__dg_dialog __dg_modal" aria-labelledby="__toast_history_title">
+      <div class="__dg_modal_header">
+        <h2 id="__toast_history_title" class="__dg_modal_title">Notification history</h2>
+        <button type="button" class="__dg_icon_btn" data-dialog-close aria-label="Close" data-dg-tooltip="Close">
+          <svg class="__dg_icon" aria-hidden="true" focusable="false"><use href="#__lucide-x"></use></svg>
+        </button>
+      </div>
+      <div class="__dg_modal_body">
+        <ul id="__dg_toast_history_list" class="__dg_toast_history_list"></ul>
+      </div>
+    </dialog>
+
+    <dialog id="__mobile_history_drawer" class="__dg_dialog __dg_drawer" aria-labelledby="__mobile_drawer_title">
+      <div class="__dg_drawer_header">
+        <h2 id="__mobile_drawer_title">Edit History</h2>
+        <button type="button" class="__dg_icon_btn __dg_drawer_close" data-dialog-close aria-label="Close" data-dg-tooltip="Close">
+          <svg class="__dg_icon __dg_icon-18" aria-hidden="true" focusable="false"><use href="#__lucide-x"></use></svg>
+        </button>
+      </div>
+      <div id="__mobile_drawer_body" class="__dg_drawer_body"></div>
+    </dialog>
+
+    <button type="button" id="__selection_comment_btn">
+      <svg class="__dg_icon __dg_icon-sm" aria-hidden="true" focusable="false"><use href="#__lucide-message-square"></use></svg>
+      <span>Comment</span>
+    </button>
+    <div id="__dg_tooltip" role="tooltip" hidden></div>
+    <div id="__dg_toast_container" aria-live="polite" aria-relevant="additions"></div>
+  </div>
+
+  <script type="module" src="/__ui/app.js"></script>
+</body>
+</html>

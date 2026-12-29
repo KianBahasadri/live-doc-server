@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from support.doc import doc_eval, turn_pages_on, wait_ready, wait_render_after
 from support.firefox import FirefoxBiDiClient, find_firefox
 from support.pagination import assert_pagination_integrity
 from support.server import running_server
@@ -75,59 +76,59 @@ class TestFirefoxCrossBrowser(unittest.TestCase):
 
         with running_server(proj) as (url, *_):
             self.ff.navigate(f"{url}/?rev=clean")
-            # Pages: Off zoom scales text while keeping left padding steady
+            wait_ready(self.ff)
+
+            # Pages: Off zoom scales text while keeping visual left padding steady
             off_100 = self.ff.eval_json("""(() => {
-                const m = document.querySelector('body > main.document');
-                const p = m.querySelector('p');
-                const r = document.createRange(); r.selectNodeContents(p);
-                return { padL: p.getBoundingClientRect().left - m.getBoundingClientRect().left, lineH: r.getClientRects()[0].height };
+                const doc = window.__ld.getDraftDoc();
+                const s = window.__ld.snapshot().effectiveScale;
+                const src = doc.getElementById('__ld_source');
+                const p = src.querySelector('p');
+                const r = doc.createRange(); r.selectNodeContents(p);
+                return {
+                    padVisualL: (p.getBoundingClientRect().left - src.getBoundingClientRect().left) * s,
+                    lineVisualH: r.getClientRects()[0].height * s,
+                };
             })()""")
-            self.ff.eval_json("""(() => {
-                const inc = document.querySelector('#__zoom_controls button[data-zoom="in"]');
-                inc.click(); inc.click(); inc.click();
-                return true;
-            })()""")
-            self.ff.wait_layout_stable()
+            wait_render_after(
+                self.ff,
+                "(() => { const inc = document.querySelector('#__zoom_controls button[data-zoom=\"in\"]'); inc.click(); inc.click(); inc.click(); return true; })()",
+            )
             off_130 = self.ff.eval_json("""(() => {
-                const m = document.querySelector('body > main.document');
-                const p = m.querySelector('p');
-                const r = document.createRange(); r.selectNodeContents(p);
-                return { padL: p.getBoundingClientRect().left - m.getBoundingClientRect().left, lineH: r.getClientRects()[0].height };
+                const doc = window.__ld.getDraftDoc();
+                const s = window.__ld.snapshot().effectiveScale;
+                const src = doc.getElementById('__ld_source');
+                const p = src.querySelector('p');
+                const r = doc.createRange(); r.selectNodeContents(p);
+                return {
+                    padVisualL: (p.getBoundingClientRect().left - src.getBoundingClientRect().left) * s,
+                    lineVisualH: r.getClientRects()[0].height * s,
+                };
             })()""")
-            self.assertGreater(off_130["lineH"], off_100["lineH"] * 1.15, f"FF Pages:Off zoom failed: {off_100} -> {off_130}")
-            self.assertAlmostEqual(off_130["padL"], off_100["padL"], delta=4.5, msg=f"FF Pages:Off margin bloated: {off_100} -> {off_130}")
+            self.assertGreater(off_130["lineVisualH"], off_100["lineVisualH"] * 1.2, f"FF Pages:Off zoom failed: {off_100} -> {off_130}")
+            self.assertAlmostEqual(off_130["padVisualL"], off_100["padVisualL"], delta=4.0, msg=f"FF Pages:Off margin bloated: {off_100} -> {off_130}")
 
             # Reset and turn Pages: On
-            self.ff.eval_json("(document.querySelector('#__zoom_controls button[data-zoom=\"reset\"]').click(), document.getElementById('__page_breaks_btn').click(), true)")
-            self.ff.wait_until(
-                lambda: self.ff.eval_json("document.body.classList.contains('__paged_active')"),
-                "FF Pages: On",
-            )
-            self.ff.wait_layout_stable()
+            wait_render_after(self.ff, "(document.querySelector('#__zoom_controls button[data-zoom=\"reset\"]').click(), true)")
+            turn_pages_on(self.ff)
             data = assert_pagination_integrity(self, self.ff, expect_probes=probes, label="ff-nested-div")
             self.assertGreaterEqual(len(data["sheets"]), 5)
 
-            # Pages: On zoom 100% -> 130% scales sheet width and text line height in Firefox
-            p100 = self.ff.eval_json("""(() => {
-                const s = document.querySelector('#__paged_view .__page_sheet');
-                const p = s.querySelector('.__page_clone p');
-                const r = document.createRange(); r.selectNodeContents(p);
-                return { w: s.getBoundingClientRect().width, lineH: r.getClientRects()[0].height };
-            })()""")
-            self.ff.eval_json("""(() => {
-                const inc = document.querySelector('#__zoom_controls button[data-zoom="in"]');
-                inc.click(); inc.click(); inc.click();
-                return true;
-            })()""")
-            self.ff.wait_layout_stable()
-            p130 = self.ff.eval_json("""(() => {
-                const s = document.querySelector('#__paged_view .__page_sheet');
-                const p = s.querySelector('.__page_clone p');
-                const r = document.createRange(); r.selectNodeContents(p);
-                return { w: s.getBoundingClientRect().width, lineH: r.getClientRects()[0].height };
-            })()""")
-            self.assertGreater(p130["w"], p100["w"] * 1.2, f"FF Pages:On sheet did not zoom: {p100} -> {p130}")
-            self.assertGreater(p130["lineH"], p100["lineH"] * 1.2, f"FF Pages:On lineH did not zoom: {p100} -> {p130}")
+            # Pages: On zoom 100% -> 130% scales #__zoom_box width and effectiveScale in Firefox
+            p100 = self.ff.eval_json("""(() => ({
+                boxW: document.getElementById('__zoom_box').getBoundingClientRect().width,
+                scale: window.__ld.snapshot().effectiveScale,
+            }))()""")
+            wait_render_after(
+                self.ff,
+                "(() => { const inc = document.querySelector('#__zoom_controls button[data-zoom=\"in\"]'); inc.click(); inc.click(); inc.click(); return true; })()",
+            )
+            p130 = self.ff.eval_json("""(() => ({
+                boxW: document.getElementById('__zoom_box').getBoundingClientRect().width,
+                scale: window.__ld.snapshot().effectiveScale,
+            }))()""")
+            self.assertGreater(p130["boxW"], p100["boxW"] * 1.2, f"FF Pages:On zoom box did not grow: {p100} -> {p130}")
+            self.assertGreater(p130["scale"], p100["scale"] * 1.2, f"FF Pages:On scale did not grow: {p100} -> {p130}")
             self.assertEqual(self.ff.exceptions, [])
 
     def test_firefox_theme_spread_and_comments(self):
@@ -154,7 +155,6 @@ class TestFirefoxCrossBrowser(unittest.TestCase):
         )
 
         with running_server(proj) as (url, *_):
-            # Post a comment via API before navigating
             req = urllib.request.Request(
                 f"{url}/__comments",
                 data=json.dumps({
@@ -169,32 +169,26 @@ class TestFirefoxCrossBrowser(unittest.TestCase):
                 self.assertEqual(resp.status, 201)
 
             self.ff.navigate(f"{url}/?rev=clean")
-            # Force Light then Dark and verify painted pixels
+            wait_ready(self.ff)
+
             for _ in range(4):
                 if self.ff.eval_json("document.documentElement.dataset.themeMode") == "light":
                     break
-                self.ff.eval_json("(document.getElementById('__mat_dark_btn').click(), true)")
-            self.ff.wait_layout_stable()
+                wait_render_after(self.ff, "(document.getElementById('__mat_dark_btn').click(), true)")
             light_luma = avg_rgb(self.ff.screenshot_bytes(), (260, 140, 420, 260))
 
-            self.ff.eval_json("(document.getElementById('__mat_dark_btn').click(), true)")
-            self.ff.wait_layout_stable()
+            wait_render_after(self.ff, "(document.getElementById('__mat_dark_btn').click(), true)")
             dark_luma = avg_rgb(self.ff.screenshot_bytes(), (260, 140, 420, 260))
             self.assertGreater(light_luma, 180)
             self.assertLess(dark_luma, 70)
 
-            # Verify comment mark exists in Pages: On clone in Firefox
-            if not self.ff.eval_json("document.body.classList.contains('__show_page_breaks')"):
-                self.ff.eval_json("(document.getElementById('__page_breaks_btn').click(), true)")
-            self.ff.wait_until(
-                lambda: self.ff.eval_json("document.body.classList.contains('__paged_active')"),
-                "FF Pages: On for comment mark",
-            )
-            has_mark = self.ff.eval_json("!!document.querySelector('#__paged_view mark.__comment_hl')")
-            self.assertTrue(has_mark)
+            # Verify CSS Custom Highlight registered in Pages: On in Firefox
+            turn_pages_on(self.ff)
+            has_hl = doc_eval(self.ff, "Boolean(win.CSS && win.CSS.highlights && win.CSS.highlights.size > 0)")
+            self.assertTrue(has_hl)
 
             # Switch to HTML material tab and enable double-column spread
-            self.ff.eval_json("(document.querySelector('#__top_tablist button[data-tab=\"ref\"]').click(), true)")
+            wait_render_after(self.ff, "(document.querySelector('#__top_tablist button[data-tab=\"ref\"]').click(), true)")
             self.ff.wait_until(
                 lambda: self.ff.eval_json(
                     "!!document.querySelector('#__material_viewer iframe.__mat_frame.active')?.contentDocument?.readyState"
@@ -202,7 +196,7 @@ class TestFirefoxCrossBrowser(unittest.TestCase):
                 "FF ref iframe loaded",
             )
             if not self.ff.eval_json("document.body.classList.contains('__mat_two_col')"):
-                self.ff.eval_json("(document.getElementById('__mat_twocol_btn').click(), true)")
+                wait_render_after(self.ff, "(document.getElementById('__mat_twocol_btn').click(), true)")
             self.ff.wait_until(
                 lambda: self.ff.eval_json("""(() => {
                     const f2 = document.querySelector('#__material_viewer iframe.__mat_frame_right.active');
