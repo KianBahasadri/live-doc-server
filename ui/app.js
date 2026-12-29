@@ -24,10 +24,12 @@ import {
   stepActiveZoom,
 } from "./zoom.js";
 import {
+  getDraftSource,
   layoutDraft,
   loadDraft,
   printCleanDraft,
   registerDocumentHooks,
+  scrollDocYIntoView,
   zoomOnlyDraft,
 } from "./document.js";
 import {
@@ -44,8 +46,11 @@ import { initHistoryUi, renderHistory, selectRevision, stepDiffHunk } from "./hi
 import {
   getActiveMaterialKind,
   initMaterialsUi,
+  registerMaterialHooks,
   renderMaterialTabs,
   renderMaterials,
+  selectFileTabByIndex,
+  stepFileTab,
   switchTab,
   syncMaterialThemes,
   toggleSpreadMode,
@@ -617,6 +622,7 @@ function renderProjectBar() {
 
   tablist.innerHTML = "";
   const curId = state.project ? state.project.id : "";
+  const projBtns = [];
 
   state.projects.forEach((proj) => {
     const btn = document.createElement("button");
@@ -643,7 +649,47 @@ function renderProjectBar() {
       btn.addEventListener("pointerenter", () => hideProjectPreview());
     }
     tablist.appendChild(btn);
+    projBtns.push(btn);
   });
+
+  projBtns.forEach((btn, idx) => {
+    btn.addEventListener("keydown", (e) => {
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % projBtns.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + projBtns.length) % projBtns.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = projBtns.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        projBtns[nextIdx].focus();
+      }
+    });
+  });
+}
+
+function stepProject(delta) {
+  if (!state.multiProject || !Array.isArray(state.projects) || state.projects.length <= 1) return false;
+  const curId = state.project ? state.project.id : "";
+  const curIdx = Math.max(0, state.projects.findIndex((p) => p.id === curId));
+  const nextIdx = (curIdx + delta + state.projects.length) % state.projects.length;
+  const target = state.projects[nextIdx];
+  if (target && target.url && target.id !== curId) {
+    window.location.href = target.url;
+    return true;
+  }
+  return false;
+}
+
+function selectProjectByIndex(zeroIdx) {
+  if (!state.multiProject || !Array.isArray(state.projects)) return false;
+  if (zeroIdx < 0 || zeroIdx >= state.projects.length) return false;
+  const target = state.projects[zeroIdx];
+  const curId = state.project ? state.project.id : "";
+  if (target && target.url && target.id !== curId) {
+    window.location.href = target.url;
+    return true;
+  }
+  return false;
 }
 
 function initProjectPreviewBar() {
@@ -725,27 +771,49 @@ function triggerMarkdownExport() {
 function buildSpotlightDestinations() {
   const dests = [];
   dests.push({
-    label: "My Work",
-    keywords: "work draft document tab",
+    label: "File: My Work",
+    shortcut: ["Alt", "1"],
+    keywords: "work draft document tab file",
     run: () => switchTab("work"),
   });
-  (state.materials || []).forEach((m) => {
+  (state.materials || []).forEach((m, idx) => {
+    const keyNum = idx + 2 <= 9 ? String(idx + 2) : idx + 2 === 10 ? "0" : null;
     dests.push({
-      label: m.title,
-      keywords: `material tab ${m.title} ${m.file}`,
+      label: `File: ${m.title}`,
+      shortcut: keyNum ? ["Alt", keyNum] : undefined,
+      keywords: `material tab file ${m.title} ${m.file}`,
       run: () => switchTab(m.id),
     });
   });
-  (state.projects || []).forEach((p) => {
-    if (state.project && p.id === state.project.id) return;
+  (state.projects || []).forEach((p, idx) => {
+    const isCurrent = state.project && p.id === state.project.id;
+    const keyNum = idx + 1 <= 9 ? String(idx + 1) : null;
     dests.push({
-      label: `Project: ${p.title}`,
-      keywords: `project ${p.title} ${p.id}`,
+      label: isCurrent ? `Assignment: ${p.title} (Current)` : `Assignment: ${p.title}`,
+      shortcut: keyNum ? ["Alt", "Shift", keyNum] : undefined,
+      keywords: `project assignment ${p.title} ${p.id}`,
       run: () => {
-        window.location.href = p.url;
+        if (!isCurrent) window.location.href = p.url;
       },
     });
   });
+  const src = getDraftSource();
+  if (src) {
+    const srcTop = src.getBoundingClientRect().top;
+    src.querySelectorAll("h1, h2, h3").forEach((h) => {
+      const text = (h.textContent || "").trim();
+      if (!text) return;
+      const docY = h.getBoundingClientRect().top - srcTop;
+      dests.push({
+        label: `Section: ${text}`,
+        keywords: `heading section ${text}`,
+        run: () => {
+          if (state.activeTab !== "work") switchTab("work");
+          requestAnimationFrame(() => scrollDocYIntoView(docY, "start", 48));
+        },
+      });
+    });
+  }
   dests.push({
     label: "Clean View (latest without diff)",
     keywords: "clean revision diff",
@@ -767,17 +835,20 @@ function buildSpotlightCommands() {
 
   cmds.push({
     label: "Export as Markdown",
+    shortcut: ["Alt", "Shift", "M"],
     keywords: "export download markdown md",
     run: () => triggerMarkdownExport(),
   });
   cmds.push({
     label: "Export as PDF",
+    shortcut: ["Alt", "Shift", "P"],
     keywords: "export download pdf",
     run: () => triggerPdfExport(),
   });
   if (state.gitEnabled) {
     cmds.push({
       label: "Export Git history (.zip)",
+      shortcut: ["Alt", "Shift", "G"],
       keywords: "export download git zip history",
       run: () => triggerGitExport(),
     });
@@ -785,12 +856,14 @@ function buildSpotlightCommands() {
 
   cmds.push({
     label: "Cycle theme (Light / Dark / Device)",
+    shortcut: ["Alt", "Shift", "T"],
     keywords: "theme dark light device mode",
     run: () => cycleTheme(),
   });
 
   cmds.push({
     label: state.pagesOn ? "Disable Pages preview (Pages: Off)" : "Enable Pages preview (Pages: On)",
+    shortcut: ["Alt", "Shift", "B"],
     keywords: "pages pagination breaks layout",
     run: () => togglePagesMode(),
   });
@@ -805,15 +878,44 @@ function buildSpotlightCommands() {
 
   cmds.push({
     label: state.historyOpen ? "Hide Edit History sidebar" : "Show Edit History sidebar",
+    shortcut: ["Alt", "Shift", "H"],
     keywords: "history sidebar panel",
     run: () => toggleHistorySidebar(),
   });
 
   cmds.push({
     label: state.commentsOpen ? "Hide Comments sidebar" : "Show Comments sidebar",
+    shortcut: ["Alt", "Shift", "C"],
     keywords: "comments sidebar panel",
     run: () => toggleCommentsSidebar(),
   });
+
+  cmds.push({
+    label: "Next file tab",
+    shortcut: ["Alt", "→"],
+    keywords: "next file tab switch",
+    run: () => stepFileTab(1),
+  });
+  cmds.push({
+    label: "Previous file tab",
+    shortcut: ["Alt", "←"],
+    keywords: "previous file tab switch",
+    run: () => stepFileTab(-1),
+  });
+  if (state.multiProject && state.projects.length > 1) {
+    cmds.push({
+      label: "Next assignment",
+      shortcut: ["Alt", "Shift", "→"],
+      keywords: "next assignment project switch",
+      run: () => stepProject(1),
+    });
+    cmds.push({
+      label: "Previous assignment",
+      shortcut: ["Alt", "Shift", "←"],
+      keywords: "previous assignment project switch",
+      run: () => stepProject(-1),
+    });
+  }
 
   cmds.push({
     label: "Add new comment",
@@ -942,8 +1044,9 @@ function openSpotlight(mode = "commands") {
   const dlg = document.getElementById("__spotlight_dialog");
   const input = document.getElementById("__spotlight_input");
   if (!dlg || !input) return;
-  switchSpotlightMode(mode);
+  window.focus();
   if (!dlg.open) dlg.showModal();
+  switchSpotlightMode(mode);
   input.focus();
 }
 
@@ -988,12 +1091,24 @@ function initSpotlightUi() {
 
 const SHORTCUT_ITEMS = [
   { label: "Search and commands", keys: ["Ctrl", "K"] },
+  { label: "Jump to file, section, or assignment", keys: ["Alt", "J"] },
+  { label: "Jump to file tab 1..9 (0 = 10th)", keys: ["1..0", "or", "Alt", "1..0"] },
+  { label: "Previous / next file tab", keys: ["[ / ]", "or", "Alt", "← / →"] },
+  { label: "Jump to assignment 1..9", keys: ["Shift", "1..9", "or", "Alt", "Shift", "1..9"] },
+  { label: "Previous / next assignment", keys: ["{ / }", "or", "Alt", "Shift", "← / →"] },
+  { label: "Previous / next diff edit", keys: ["Alt", "↑ / ↓"] },
+  { label: "Toggle Pages preview", keys: ["Alt", "Shift", "B"] },
+  { label: "Toggle Edit History sidebar", keys: ["Alt", "Shift", "H"] },
+  { label: "Toggle Comments sidebar", keys: ["Alt", "Shift", "C"] },
+  { label: "Cycle theme (Device / Light / Dark)", keys: ["Alt", "Shift", "T"] },
+  { label: "Toggle double column (HTML files)", keys: ["Alt", "Shift", "D"] },
+  { label: "Export clean PDF", keys: ["Alt", "Shift", "P"] },
+  { label: "Export Markdown", keys: ["Alt", "Shift", "M"] },
+  { label: "Export Git history", keys: ["Alt", "Shift", "G"] },
   { label: "Print clean document", keys: ["Ctrl", "P"] },
   { label: "Submit comment or reply", keys: ["Ctrl", "Enter"] },
-  { label: "Zoom in", keys: ["Ctrl", "+"] },
-  { label: "Zoom out", keys: ["Ctrl", "-"] },
-  { label: "Reset zoom", keys: ["Ctrl", "0"] },
-  { label: "Keyboard shortcuts", keys: ["?"] },
+  { label: "Zoom in / out / reset", keys: ["Ctrl", "+ / - / 0"] },
+  { label: "Keyboard shortcuts", keys: ["?", "or", "Alt", "/"] },
   { label: "Close popover or dialog", keys: ["Esc"] },
 ];
 
@@ -1018,6 +1133,7 @@ function openShortcutsDialog() {
     row.appendChild(dd);
     list.appendChild(row);
   });
+  window.focus();
   if (!dlg.open) dlg.showModal();
 }
 
@@ -1085,53 +1201,178 @@ function renderChrome() {
   syncPageSettingsUi();
 }
 
-function handleGlobalKeydown(e) {
-  const mod = e.ctrlKey || e.metaKey;
+function digitFromKeyEvent(e) {
+  const code = e.code || "";
+  const m = code.match(/^Digit([0-9])$/);
+  if (m) return Number(m[1]);
+  if (/^[0-9]$/.test(e.key || "")) return Number(e.key);
+  return -1;
+}
 
-  if (mod && e.key.toLowerCase() === "k") {
-    e.preventDefault();
-    openSpotlight();
+function handleGlobalKeydown(e) {
+  const mod = Boolean(e.ctrlKey || e.metaKey);
+  const k = (e.key || "").toLowerCase();
+  const code = e.code || "";
+  const prevent = () => {
+    if (typeof e.preventDefault === "function") e.preventDefault();
+    if (typeof e.stopPropagation === "function") e.stopPropagation();
+  };
+
+  // Spotlight search always works (even from inside inputs or iframes)
+  if ((mod && (k === "k" || code === "KeyK")) || (e.ctrlKey && code === "Space")) {
+    prevent();
+    openSpotlight("commands");
     return;
   }
-  if (e.ctrlKey && e.code === "Space") {
-    e.preventDefault();
-    openSpotlight();
+
+  // Respect non-spotlight open modals and editable text inputs for other shortcuts
+  const spotlightDlg = document.getElementById("__spotlight_dialog");
+  const inSpotlight = Boolean(spotlightDlg && spotlightDlg.open);
+  const otherModalOpen = Boolean(document.querySelector("dialog[open]:not(#__spotlight_dialog)"));
+  if (otherModalOpen) return;
+
+  const editable = !inSpotlight && isEditableTarget(e.target);
+
+  if (e.altKey && !mod) {
+    if (e.shiftKey) {
+      // Flip between Assignments (projects) in multi-project mode
+      if (e.key === "ArrowRight" || code === "ArrowRight" || code === "BracketRight" || e.key === "}") {
+        if (stepProject(1)) prevent();
+        return;
+      }
+      if (e.key === "ArrowLeft" || code === "ArrowLeft" || code === "BracketLeft" || e.key === "{") {
+        if (stepProject(-1)) prevent();
+        return;
+      }
+      const digit = digitFromKeyEvent(e);
+      if (digit >= 1 && digit <= 9) {
+        if (selectProjectByIndex(digit - 1)) prevent();
+        return;
+      }
+      // View, layout, and export actions
+      if (k === "b" || code === "KeyB") { prevent(); closeSpotlight(); togglePagesMode(); return; }
+      if (k === "h" || code === "KeyH") { prevent(); closeSpotlight(); toggleHistorySidebar(); return; }
+      if (k === "c" || code === "KeyC") { prevent(); closeSpotlight(); toggleCommentsSidebar(); return; }
+      if (k === "t" || code === "KeyT") { prevent(); closeSpotlight(); cycleTheme(); return; }
+      if (k === "d" || code === "KeyD") { prevent(); closeSpotlight(); toggleSpreadMode(); return; }
+      if (k === "p" || code === "KeyP") { prevent(); closeSpotlight(); triggerPdfExport(); return; }
+      if (k === "m" || code === "KeyM") { prevent(); closeSpotlight(); triggerMarkdownExport(); return; }
+      if (k === "g" || code === "KeyG") { prevent(); closeSpotlight(); triggerGitExport(); return; }
+      return;
+    }
+
+    // Alt (no Shift): jump to destinations, shortcuts, or flip between Files (resource tabs)
+    if (k === "j" || code === "KeyJ") {
+      prevent();
+      openSpotlight("destinations");
+      return;
+    }
+    if (k === "/" || code === "Slash") {
+      prevent();
+      closeSpotlight();
+      openShortcutsDialog();
+      return;
+    }
+    if (e.key === "ArrowRight" || code === "ArrowRight" || code === "BracketRight" || e.key === "]") {
+      if (stepFileTab(1)) {
+        prevent();
+        closeSpotlight();
+      }
+      return;
+    }
+    if (e.key === "ArrowLeft" || code === "ArrowLeft" || code === "BracketLeft" || e.key === "[") {
+      if (stepFileTab(-1)) {
+        prevent();
+        closeSpotlight();
+      }
+      return;
+    }
+    if (e.key === "ArrowDown" || code === "ArrowDown") {
+      if (state.activeTab === "work" && state.diffHunks && state.diffHunks.length > 0) {
+        prevent();
+        stepDiffHunk(1);
+      }
+      return;
+    }
+    if (e.key === "ArrowUp" || code === "ArrowUp") {
+      if (state.activeTab === "work" && state.diffHunks && state.diffHunks.length > 0) {
+        prevent();
+        stepDiffHunk(-1);
+      }
+      return;
+    }
+    const digit = digitFromKeyEvent(e);
+    if (digit >= 0) {
+      const idx = digit === 0 ? 9 : digit - 1;
+      if (selectFileTabByIndex(idx)) {
+        prevent();
+        closeSpotlight();
+      }
+      return;
+    }
     return;
   }
-  if (e.altKey && e.key.toLowerCase() === "j") {
-    e.preventDefault();
-    openSpotlight("destinations");
-    return;
+
+  if (editable || inSpotlight) return;
+
+  // Bare single-hand navigation shortcuts (when not typing in an input or modal)
+  if (!mod && !e.altKey) {
+    if (e.key === "?") {
+      prevent();
+      openShortcutsDialog();
+      return;
+    }
+    if (e.key === "/" && !e.shiftKey) {
+      prevent();
+      openSpotlight("destinations");
+      return;
+    }
+    if (e.key === "]" && !e.shiftKey) {
+      if (stepFileTab(1)) prevent();
+      return;
+    }
+    if (e.key === "[" && !e.shiftKey) {
+      if (stepFileTab(-1)) prevent();
+      return;
+    }
+    if (e.key === "}" || (e.shiftKey && code === "BracketRight")) {
+      if (stepProject(1)) prevent();
+      return;
+    }
+    if (e.key === "{" || (e.shiftKey && code === "BracketLeft")) {
+      if (stepProject(-1)) prevent();
+      return;
+    }
+    const digit = digitFromKeyEvent(e);
+    if (digit >= 0) {
+      if (e.shiftKey) {
+        if (digit >= 1 && digit <= 9 && selectProjectByIndex(digit - 1)) prevent();
+      } else {
+        const idx = digit === 0 ? 9 : digit - 1;
+        if (selectFileTabByIndex(idx)) prevent();
+      }
+      return;
+    }
   }
-  if (e.altKey && e.key === "/") {
-    e.preventDefault();
-    openShortcutsDialog();
-    return;
-  }
-  if (!mod && !e.altKey && e.key === "?" && !isEditableTarget(e.target)) {
-    e.preventDefault();
-    openShortcutsDialog();
-    return;
-  }
-  if (mod && e.key.toLowerCase() === "p") {
+  if (mod && (k === "p" || code === "KeyP")) {
     if (state.activeTab === "work") {
-      e.preventDefault();
+      prevent();
       printCleanDraft();
     }
     return;
   }
-  if (mod && (e.key === "=" || e.key === "+")) {
-    e.preventDefault();
+  if (mod && (e.key === "=" || e.key === "+" || code === "Equal")) {
+    prevent();
     stepActiveZoom(10);
     return;
   }
-  if (mod && e.key === "-") {
-    e.preventDefault();
+  if (mod && (e.key === "-" || code === "Minus")) {
+    prevent();
     stepActiveZoom(-10);
     return;
   }
-  if (mod && e.key === "0") {
-    e.preventDefault();
+  if (mod && (e.key === "0" || code === "Digit0")) {
+    prevent();
     resetActiveZoom();
     return;
   }
@@ -1140,6 +1381,7 @@ function handleGlobalKeydown(e) {
     if (panel && panel.classList.contains("open")) {
       setPageSettingsOpen(false);
     }
+    hideProjectPreview();
   }
 }
 
@@ -1175,7 +1417,13 @@ function initShellButtons() {
   const gitBtn = document.getElementById("__export_git_btn");
   if (gitBtn) gitBtn.addEventListener("click", triggerGitExport);
 
-  document.addEventListener("keydown", handleGlobalKeydown);
+  window.addEventListener("keydown", handleGlobalKeydown, true);
+  window.addEventListener("message", (ev) => {
+    if (ev.origin !== window.location.origin) return;
+    if (ev.data && ev.data.type === "live-doc-shortcut") {
+      handleGlobalKeydown(ev.data);
+    }
+  });
 
   try {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1366,6 +1614,9 @@ async function boot() {
     onDraftClick: handleDraftClickForComment,
     onShortcutKey: handleGlobalKeydown,
     onSheetsUpdated: refreshHighlights,
+  });
+  registerMaterialHooks({
+    onShortcutKey: handleGlobalKeydown,
   });
 
   // Bind all shell UI listeners

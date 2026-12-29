@@ -415,6 +415,191 @@ class TestWorkflowsAndOracles(unittest.TestCase):
                 self.assertEqual(inv["themeBtns"], 1, f"step={name}: {inv}")
             self.assertEqual(self.cdp.exceptions, [])
 
+    def test_keyboard_shortcuts_across_shell_draft_materials_and_projects(self):
+        # Minimal valid 1-page PDF so PDF.js renders inside the viewer instead of native plugin fallback
+        pdf_bytes = (
+            b"%PDF-1.4\n"
+            b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\n"
+            b"xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000054 00000 n \n0000000105 00000 n \n"
+            b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n173\n%%EOF\n"
+        )
+        root = self.tmp_root / "kb-multi"
+        root.mkdir(parents=True, exist_ok=True)
+        alpha = self._make_project(
+            "kb-multi/alpha",
+            "<h1>Alpha Title</h1><p id='ap'>Alpha body paragraph for shortcut checks.</p>",
+            materials={
+                "notes.html": "<!doctype html><html><body><p>Alpha HTML notes.</p></body></html>",
+                "guide.pdf": pdf_bytes,
+            },
+        )
+        beta = self._make_project(
+            "kb-multi/beta",
+            "<h1>Beta Title</h1><p id='bp'>Beta body paragraph.</p>",
+        )
+        manifest = root / "projects.json"
+        manifest.write_text(
+            json.dumps([
+                {"id": "alpha", "title": "Alpha Assignment", "path": str(alpha)},
+                {"id": "beta", "title": "Beta Assignment", "path": str(beta)},
+            ]),
+            encoding="utf-8",
+        )
+
+        with running_server(manifest) as (url, _port, _proc, _stderr):
+            self.cdp.clear_errors()
+            self.cdp.navigate(f"{url}/p/alpha/?rev=clean")
+            wait_ready(self.cdp)
+
+            # 1. Shell focus: Ctrl+K, Ctrl+Space, Alt+J, Escape
+            self.cdp.press_key("k", code="KeyK", modifiers=2, windows_vk=75)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "Ctrl+K opens spotlight and focuses input from shell",
+            )
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("!document.getElementById('__spotlight_dialog').open"), "Esc closes spotlight")
+
+            self.cdp.press_key(" ", code="Space", modifiers=2, windows_vk=32)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open"), "Ctrl+Space opens spotlight")
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            self.cdp.press_key("j", code="KeyJ", modifiers=1, windows_vk=74)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open && document.getElementById('__spotlight_input').getAttribute('aria-label') === 'Jump to a destination'"),
+                "Alt+J opens destinations mode",
+            )
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            # 2. Draft iframe focus: real click inside #__draft_frame, then Ctrl+K
+            pt = self.cdp.eval_json("(() => { const r = document.getElementById('__draft_frame').getBoundingClientRect(); return { x: r.left + 120, y: r.top + 120 }; })()")
+            self.cdp._mouse("mouseMoved", pt["x"], pt["y"])
+            self.cdp._mouse("mousePressed", pt["x"], pt["y"], buttons=1)
+            self.cdp._mouse("mouseReleased", pt["x"], pt["y"], buttons=0)
+            self.cdp.press_key("k", code="KeyK", modifiers=2, windows_vk=75)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "Ctrl+K works from focused draft iframe",
+            )
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            # 3. Flip between Files: bare '2' -> HTML material, click inside HTML material iframe -> Ctrl+K works!
+            self.cdp.press_key("2", code="Digit2", windows_vk=50)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("window.__ld.snapshot().activeTab === 'm0' && Boolean(document.querySelector('#__material_viewer iframe.__mat_frame.active')?.contentDocument?.body)"),
+                "key 2 switches to HTML material tab",
+            )
+            self.cdp.wait_layout_stable()
+            self.cdp._mouse("mouseMoved", 400, 300)
+            self.cdp._mouse("mousePressed", 400, 300, buttons=1)
+            self.cdp._mouse("mouseReleased", 400, 300, buttons=0)
+            self.cdp.press_key("k", code="KeyK", modifiers=2, windows_vk=75)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "Ctrl+K works from focused sandboxed HTML material iframe",
+            )
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            # Double-column spread shortcut Alt+Shift+D on HTML material (modifiers: Alt=1 | Shift=8 = 9)
+            self.cdp.press_key("D", code="KeyD", modifiers=9, windows_vk=68)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.body.classList.contains('__mat_two_col')"), "Alt+Shift+D enables spread")
+            self.cdp.press_key("D", code="KeyD", modifiers=9, windows_vk=68)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("!document.body.classList.contains('__mat_two_col')"), "Alt+Shift+D disables spread")
+
+            # ']' advances to PDF tab ('m1'), click inside PDF viewer iframe -> Ctrl+K AND '1' both work!
+            self.cdp.press_key("]", code="BracketRight", windows_vk=221)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json(
+                    "window.__ld.snapshot().activeTab === 'm1' "
+                    "&& Boolean(document.querySelector('#__material_viewer iframe.__pdf_viewer_frame.active')?.contentDocument?.getElementById('toolbar'))"
+                ),
+                "key ] switches to PDF tab",
+            )
+            self.cdp.wait_layout_stable()
+            # Focus the PDF viewer toolbar area (guaranteed inside pdf-viewer.html document)
+            self.cdp._mouse("mouseMoved", 300, 110)
+            self.cdp._mouse("mousePressed", 300, 110, buttons=1)
+            self.cdp._mouse("mouseReleased", 300, 110, buttons=0)
+            self.cdp.press_key("k", code="KeyK", modifiers=2, windows_vk=75)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "Ctrl+K works from focused PDF viewer iframe",
+            )
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            # Re-focus PDF iframe and press '1' to jump straight back to My Work
+            self.cdp._mouse("mouseMoved", 300, 110)
+            self.cdp._mouse("mousePressed", 300, 110, buttons=1)
+            self.cdp._mouse("mouseReleased", 300, 110, buttons=0)
+            self.cdp.press_key("1", code="Digit1", windows_vk=49)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("window.__ld.snapshot().activeTab === 'work'"), "key 1 returns from PDF to My Work")
+
+            # Alt+ArrowRight / Alt+ArrowLeft cycle File tabs cleanly
+            self.cdp.press_key("ArrowRight", code="ArrowRight", modifiers=1, windows_vk=39)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("window.__ld.snapshot().activeTab === 'm0'"), "Alt+ArrowRight -> m0")
+            self.cdp.press_key("ArrowLeft", code="ArrowLeft", modifiers=1, windows_vk=37)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("window.__ld.snapshot().activeTab === 'work'"), "Alt+ArrowLeft -> work")
+
+            # 4. View & layout shortcuts: Alt+Shift+B (Pages), Alt+Shift+H (History), Alt+Shift+C (Comments), Alt+Shift+T (Theme), ? (Shortcuts)
+            self.cdp.press_key("B", code="KeyB", modifiers=9, windows_vk=66)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("window.__ld.ready && window.__ld.snapshot().pagesOn"), "Alt+Shift+B -> Pages On")
+            self.cdp.press_key("B", code="KeyB", modifiers=9, windows_vk=66)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("window.__ld.ready && !window.__ld.snapshot().pagesOn"), "Alt+Shift+B -> Pages Off")
+
+            self.cdp.press_key("H", code="KeyH", modifiers=9, windows_vk=72)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.body.classList.contains('__history_collapsed')"), "Alt+Shift+H collapses history")
+            self.cdp.press_key("H", code="KeyH", modifiers=9, windows_vk=72)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("!document.body.classList.contains('__history_collapsed')"), "Alt+Shift+H reopens history")
+
+            self.cdp.press_key("C", code="KeyC", modifiers=9, windows_vk=67)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.body.classList.contains('__comments_collapsed')"), "Alt+Shift+C collapses comments")
+            self.cdp.press_key("C", code="KeyC", modifiers=9, windows_vk=67)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("!document.body.classList.contains('__comments_collapsed')"), "Alt+Shift+C reopens comments")
+
+            mode_before = self.cdp.eval_json("document.documentElement.dataset.themeMode")
+            self.cdp.press_key("T", code="KeyT", modifiers=9, windows_vk=84)
+            self.cdp.wait_until(lambda: self.cdp.eval_json(f"document.documentElement.dataset.themeMode !== {json.dumps(mode_before)}"), "Alt+Shift+T cycles theme")
+
+            self.cdp.press_key("?", code="Slash", modifiers=8, windows_vk=191)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.getElementById('__shortcuts_dialog').open && document.querySelectorAll('#__shortcuts_list .__dg_shortcut_row').length >= 15"), "? opens shortcuts dialog")
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+
+            # 5. Bare keys do NOT hijack typing inside an input/textarea, while Ctrl+K still works
+            self.cdp.eval_json("""(() => {
+                const box = document.getElementById('__new_comment_box');
+                box.hidden = false;
+                const ta = document.getElementById('__new_comment_text');
+                ta.value = '';
+                ta.focus();
+                return true;
+            })()""")
+            self.cdp.press_key("2", code="Digit2", windows_vk=50)
+            self.cdp.press_key("]", code="BracketRight", windows_vk=221)
+            self.cdp.press_key("?", code="Slash", modifiers=8, windows_vk=191)
+            self.assertEqual(self.cdp.eval_json("window.__ld.snapshot().activeTab"), "work")
+            self.assertFalse(self.cdp.eval_json("document.getElementById('__shortcuts_dialog').open"))
+            self.cdp.press_key("k", code="KeyK", modifiers=2, windows_vk=75)
+            self.cdp.wait_until(lambda: self.cdp.eval_json("document.getElementById('__spotlight_dialog').open"), "Ctrl+K works even from textarea")
+            self.cdp.press_key("Escape", code="Escape", windows_vk=27)
+            self.cdp.eval_json("(document.getElementById('__new_comment_box').hidden = true, document.activeElement?.blur(), true)")
+
+            # 6. Flip between Assignments (projects): Alt+Shift+ArrowRight -> /p/beta/, Alt+Shift+1 -> /p/alpha/
+            self.cdp.press_key("ArrowRight", code="ArrowRight", modifiers=9, windows_vk=39)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("location.pathname === '/p/beta/' && Boolean(window.__ld && window.__ld.ready)"),
+                "Alt+Shift+ArrowRight switches to Beta assignment",
+                timeout=6.0,
+            )
+            self.cdp.press_key("!", code="Digit1", modifiers=9, windows_vk=49)
+            self.cdp.wait_until(
+                lambda: self.cdp.eval_json("location.pathname === '/p/alpha/' && Boolean(window.__ld && window.__ld.ready)"),
+                "Alt+Shift+1 switches back to Alpha assignment",
+                timeout=6.0,
+            )
+            self.assertEqual(self.cdp.exceptions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

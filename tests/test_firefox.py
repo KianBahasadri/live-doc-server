@@ -210,6 +210,82 @@ class TestFirefoxCrossBrowser(unittest.TestCase):
             self.assertLess(avg_rgb(spread_png, (820, 200, 1340, 700)), 75)
             self.assertEqual(self.ff.exceptions, [])
 
+    def test_firefox_keyboard_shortcuts_across_iframes(self):
+        proj = self.tmp_root / "ff-kb"
+        (proj / "materials").mkdir(parents=True, exist_ok=True)
+        (proj / "index.html").write_text(
+            SHELL.format(body="<h1>FF Shortcuts</h1><p>Draft body text for Firefox keyboard testing.</p>"),
+            encoding="utf-8",
+        )
+        (proj / "comments.json").write_text("[]", encoding="utf-8")
+        (proj / "materials" / "notes.html").write_text(
+            "<!doctype html><html><body><p>Firefox HTML reference notes.</p></body></html>",
+            encoding="utf-8",
+        )
+        (proj / "materials" / "tabs.json").write_text(
+            json.dumps([{"id": "notes", "title": "Notes", "file": "notes.html"}]),
+            encoding="utf-8",
+        )
+
+        def ff_click(x: int, y: int):
+            self.ff.call("input.performActions", {
+                "context": self.ff.context_id,
+                "actions": [{
+                    "type": "pointer",
+                    "id": "mouse",
+                    "parameters": {"pointerType": "mouse"},
+                    "actions": [
+                        {"type": "pointerMove", "x": x, "y": y},
+                        {"type": "pointerDown", "button": 0},
+                        {"type": "pointerUp", "button": 0},
+                    ],
+                }],
+            })
+
+        def ff_keys(seq: list[tuple[str, str]]):
+            self.ff.call("input.performActions", {
+                "context": self.ff.context_id,
+                "actions": [{"type": "key", "id": "kbd", "actions": [{"type": t, "value": v} for t, v in seq]}],
+            })
+
+        CTRL = "\uE009"
+        ESC = "\uE00C"
+
+        with running_server(proj) as (url, *_):
+            self.ff.navigate(f"{url}/?rev=clean")
+            wait_ready(self.ff)
+
+            # Click inside draft iframe -> Ctrl+K opens Spotlight & focuses input
+            ff_click(500, 300)
+            ff_keys([("keyDown", CTRL), ("keyDown", "k"), ("keyUp", "k"), ("keyUp", CTRL)])
+            self.ff.wait_until(
+                lambda: self.ff.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "FF Ctrl+K from draft iframe",
+            )
+            ff_keys([("keyDown", ESC), ("keyUp", ESC)])
+            self.ff.wait_until(lambda: self.ff.eval_json("!document.getElementById('__spotlight_dialog').open"), "FF Esc closes spotlight")
+
+            # Press '2' -> switches to HTML material tab; click inside HTML material iframe -> Ctrl+K still works!
+            ff_keys([("keyDown", "2"), ("keyUp", "2")])
+            self.ff.wait_until(
+                lambda: self.ff.eval_json("window.__ld.snapshot().activeTab === 'notes' && Boolean(document.querySelector('#__material_viewer iframe.__mat_frame.active')?.contentDocument?.body)"),
+                "FF key 2 opens HTML material tab",
+            )
+            self.ff.wait_layout_stable()
+            ff_click(400, 300)
+            ff_keys([("keyDown", CTRL), ("keyDown", "k"), ("keyUp", "k"), ("keyUp", CTRL)])
+            self.ff.wait_until(
+                lambda: self.ff.eval_json("document.getElementById('__spotlight_dialog').open && document.activeElement?.id === '__spotlight_input'"),
+                "FF Ctrl+K from sandboxed HTML material iframe",
+            )
+            ff_keys([("keyDown", ESC), ("keyUp", ESC)])
+
+            # Press '1' from material iframe -> returns to My Work
+            ff_click(400, 300)
+            ff_keys([("keyDown", "1"), ("keyUp", "1")])
+            self.ff.wait_until(lambda: self.ff.eval_json("window.__ld.snapshot().activeTab === 'work'"), "FF key 1 returns to My Work")
+            self.assertEqual(self.ff.exceptions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -200,6 +200,48 @@
 </div>
 <div id="viewer_scroll"><div id="status_msg">Loading PDF...</div></div>
 <iframe id="fallback_frame"></iframe>
+<script>
+(() => {
+  // Register global shell shortcut forwarding immediately before external pdf.js loads.
+  window.addEventListener("keydown", (ev) => {
+    const tag = (ev.target && ev.target.tagName) || "";
+    const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    const mod = ev.ctrlKey || ev.metaKey;
+    const k = (ev.key || "").toLowerCase();
+    const code = ev.code || "";
+    const isSpotlight = (mod && (k === "k" || code === "KeyK")) || (ev.ctrlKey && code === "Space");
+    const isAltNav = ev.altKey && !mod && (
+      k === "j" || code === "KeyJ" ||
+      k === "/" || code === "Slash" ||
+      /^Digit[0-9]$/.test(code) || /^[0-9]$/.test(ev.key) ||
+      ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "ArrowUp" || ev.key === "ArrowDown" ||
+      code === "BracketLeft" || code === "BracketRight" ||
+      (ev.shiftKey && ["KeyM", "KeyP", "KeyG", "KeyB", "KeyH", "KeyC", "KeyT", "KeyD"].includes(code))
+    );
+    const isBareShellNav = !mod && !ev.altKey && !editable && (
+      ev.key === "?" || ev.key === "/" ||
+      ev.key === "[" || ev.key === "]" || ev.key === "{" || ev.key === "}" ||
+      /^Digit[0-9]$/.test(code) || /^[0-9]$/.test(ev.key)
+    );
+    if ((isSpotlight || isAltNav || isBareShellNav) && window.parent && window.parent !== window) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.parent.postMessage(
+        {
+          type: "live-doc-shortcut",
+          key: ev.key,
+          code: ev.code,
+          ctrlKey: ev.ctrlKey,
+          metaKey: ev.metaKey,
+          altKey: ev.altKey,
+          shiftKey: ev.shiftKey,
+        },
+        window.location.origin
+      );
+    }
+  }, true);
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 (() => {
@@ -480,10 +522,10 @@
   fitBtn.addEventListener("click", () => setZoom(1.0, true));
   window.addEventListener("keydown", (ev) => {
     const tag = (ev.target && ev.target.tagName) || "";
-    if (tag === "INPUT" || tag === "TEXTAREA" || ev.ctrlKey || ev.metaKey) return;
+    const editable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+    if (editable || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === "=" || ev.key === "+") { ev.preventDefault(); setZoom(scale + 0.15, false); }
     else if (ev.key === "-") { ev.preventDefault(); setZoom(scale - 0.15, false); }
-    else if (ev.key === "0") { ev.preventDefault(); setZoom(1.0, true); }
   });
   let resizeTimer = null;
   new ResizeObserver(() => {

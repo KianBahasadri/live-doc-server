@@ -75,6 +75,13 @@ MUTANTS = [
         "replacement": "    return True",
         "test": "test_api_and_security.TestLiveServerAPIAndSecurity.test_localhost_host_origin_and_csrf_guards",
     },
+    {
+        "name": "break_ctrl_k_shortcut",
+        "file": "ui/app.js",
+        "target": '  if ((mod && (k === "k" || code === "KeyK")) || (e.ctrlKey && code === "Space")) {',
+        "replacement": '  if (false) {',
+        "test": "test_workflows_and_oracles.TestWorkflowsAndOracles.test_keyboard_shortcuts_across_shell_draft_materials_and_projects",
+    },
 ]
 
 

@@ -8,6 +8,33 @@ import { applyMaterialZoom } from "./zoom.js";
 
 const leftFrames = new Map(); // materialId -> iframe
 const rightFrames = new Map(); // materialId -> companion right-column iframe
+const hooks = {
+  onShortcutKey: null,
+};
+
+export function registerMaterialHooks(nextHooks) {
+  Object.assign(hooks, nextHooks || {});
+}
+
+export function getAllFileTabIds() {
+  return ["work", ...(state.materials || []).map((m) => m.id)];
+}
+
+export function stepFileTab(delta) {
+  const ids = getAllFileTabIds();
+  if (ids.length <= 1) return false;
+  const curIdx = Math.max(0, ids.indexOf(state.activeTab));
+  const nextIdx = (curIdx + delta + ids.length) % ids.length;
+  switchTab(ids[nextIdx]);
+  return true;
+}
+
+export function selectFileTabByIndex(zeroIdx) {
+  const ids = getAllFileTabIds();
+  if (zeroIdx < 0 || zeroIdx >= ids.length) return false;
+  switchTab(ids[zeroIdx]);
+  return true;
+}
 
 export function getActiveMaterial() {
   if (state.activeTab === "work") return null;
@@ -86,6 +113,13 @@ function ensureLeftFrame(mat) {
         applyMaterialZoom(frame, state.materialZoom);
         const lWin = frame.contentWindow;
         if (lWin) {
+          lWin.addEventListener(
+            "keydown",
+            (e) => {
+              if (hooks.onShortcutKey) hooks.onShortcutKey(e);
+            },
+            true
+          );
           lWin.addEventListener("scroll", () => {
             if (!state.spreadMode || state.activeTab !== mat.id) return;
             const rFrame = rightFrames.get(mat.id);
@@ -128,6 +162,15 @@ function ensureRightFrame(mat, leftFrame) {
       lockRightFrameOverflow(rFrame);
       applyMaterialZoom(rFrame, state.materialZoom);
       syncRightColumnScroll(leftFrame, rFrame);
+      if (rFrame.contentWindow) {
+        rFrame.contentWindow.addEventListener(
+          "keydown",
+          (e) => {
+            if (hooks.onShortcutKey) hooks.onShortcutKey(e);
+          },
+          true
+        );
+      }
     });
     rFrame.src = mat.url;
     viewer.appendChild(rFrame);

@@ -203,9 +203,24 @@ function bindDraftFrameListeners(doc) {
     if (hooks.onDraftClick) hooks.onDraftClick(e);
   });
 
-  doc.addEventListener("keydown", (e) => {
-    if (hooks.onShortcutKey) hooks.onShortcutKey(e);
-  });
+  const win = doc.defaultView;
+  if (win) {
+    win.addEventListener(
+      "keydown",
+      (e) => {
+        if (hooks.onShortcutKey) hooks.onShortcutKey(e);
+      },
+      true
+    );
+  } else {
+    doc.addEventListener(
+      "keydown",
+      (e) => {
+        if (hooks.onShortcutKey) hooks.onShortcutKey(e);
+      },
+      true
+    );
+  }
 }
 
 function wrapSourceContainer(doc) {
