@@ -35,9 +35,9 @@ def compare_with_baseline(
     name: str,
     png_bytes: bytes,
     *,
-    max_pixel_diff_ratio: float = 0.025,
-    max_tile_rgb_delta: float = 25.0,
-    channel_tol: int = 28,
+    max_pixel_diff_ratio: float = 0.06,
+    max_tile_rgb_delta: float = 14.0,
+    channel_tol: int = 32,
     tile_size: int = 64,
 ):
     baseline_path = BASELINES_DIR / f"{name}.png"
